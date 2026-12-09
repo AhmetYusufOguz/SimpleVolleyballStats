@@ -15,6 +15,7 @@ data class AddPlayerState(
     val number: String = "",
     val name: String = "",
     val position: PlayerPosition? = null,
+    val notes: String = "",
     val isSaving: Boolean = false,
     val error: String? = null,
     val isValid: Boolean = false
@@ -42,12 +43,16 @@ class AddPlayerViewModel(
         _state.update { it.copy(position = value) }
     }
 
+    fun updateNotes(value: String) {
+        _state.update { it.copy(notes = value) }
+    }
+
     private fun validateForm() {
         val currentState = _state.value
-        val isValid = currentState.name.isNotBlank() &&
-                currentState.number.isNotBlank() &&
-                currentState.number.toIntOrNull() != null &&
-                currentState.number.toInt() in 1..99
+        val numberInt = currentState.number.toIntOrNull()
+        val isValid = currentState.number.isNotBlank() &&
+                numberInt != null &&
+                numberInt in 1..99
 
         _state.update { it.copy(isValid = isValid) }
     }
@@ -60,11 +65,13 @@ class AddPlayerViewModel(
             _state.update { it.copy(isSaving = true, error = null) }
 
             try {
+                val number = currentState.number.toInt()
                 val player = Player.create(
                     teamId = teamId,
-                    number = currentState.number.toInt(),
+                    number = number,
                     name = currentState.name.trim(),
-                    position = currentState.position
+                    position = currentState.position,
+                    notes = currentState.notes.trim().ifBlank { null }
                 )
                 playerRepository.addPlayer(player)
                 onSuccess()

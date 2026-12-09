@@ -16,6 +16,7 @@ import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.MatchRepositor
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.PlayerRepository
 import org.ahmetyusufoguz.simplevolleyballstats.domain.service.MatchReport
 import org.ahmetyusufoguz.simplevolleyballstats.domain.service.MatchReportGenerator
+import org.ahmetyusufoguz.simplevolleyballstats.domain.service.PdfExportOptions
 
 import org.koin.compose.koinInject
 
@@ -28,7 +29,7 @@ import org.koin.compose.koinInject
 fun MatchReportRoute(
     matchId: String,
     onBackClick: () -> Unit,
-    onShareReport: (MatchReport) -> Unit = {}
+    onShareReport: (MatchReport, PdfExportOptions) -> Unit = { _, _ -> }
 ) {
     val matchRepository: MatchRepository = koinInject()
     val playerRepository: PlayerRepository = koinInject()
@@ -49,8 +50,13 @@ fun MatchReportRoute(
                 // Aksiyonları yükle
                 val actions = matchRepository.getActionsByMatch(matchId).firstOrNull() ?: emptyList()
 
-                // Oyuncuları yükle
+                // Oyuncuları yükle (ev sahibi + varsa deplasman)
                 val players = playerRepository.getPlayersByTeam(loadedMatch.homeTeamId).firstOrNull() ?: emptyList()
+                val awayPlayers = if (!loadedMatch.awayTeamId.isNullOrBlank()) {
+                    playerRepository.getPlayersByTeam(loadedMatch.awayTeamId).firstOrNull() ?: emptyList()
+                } else {
+                    emptyList()
+                }
 
                 // Set skorlarını maç verisinden oluştur
                 val setScores = loadedMatch.setScores.map { it.homeScore to it.awayScore }
@@ -59,7 +65,8 @@ fun MatchReportRoute(
                     match = loadedMatch,
                     actions = actions,
                     players = players,
-                    setScores = setScores
+                    setScores = setScores,
+                    awayPlayers = awayPlayers
                 )
             } else {
                 errorMessage = "Maç bulunamadı"
@@ -100,8 +107,8 @@ fun MatchReportRoute(
             MatchReportScreen(
                 report = currentReport,
                 onBackClick = onBackClick,
-                onExportPdf = {
-                    onShareReport(currentReport)
+                onExportPdf = { options ->
+                    onShareReport(currentReport, options)
                 }
             )
         }

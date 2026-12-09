@@ -158,9 +158,35 @@ enum class ActionResult(
     TEAM_ROTATION_ERROR("Pozisyon Hatası", false, -1, BallStateChange.POINT_AWAY, "="),
     TEAM_FOOT_FAULT("Ayak Hatası", false, -1, BallStateChange.POINT_AWAY, "="),
     TEAM_BALL_LANDED("Top Yere Düştü", false, -1, BallStateChange.POINT_AWAY, "="),
-    TEAM_OTHER("Diğer Hata", false, -1, BallStateChange.POINT_AWAY, "=");
+    TEAM_OTHER("Diğer Hata", false, -1, BallStateChange.POINT_AWAY, "="),
+
+    // ─── Kartlar — Bizim Takım / Oyuncu ───
+    TEAM_YELLOW_CARD("Sarı Kart (Uyarı)", false, 0, BallStateChange.NONE, "!"),
+    TEAM_RED_CARD("Kırmızı Kart (Ceza -1)", false, -1, BallStateChange.POINT_AWAY, "="),
+    TEAM_EXPULSION_CARD("Sarı+Kırmızı Birlikte (Setten İhraç)", false, 0, BallStateChange.NONE, "="),
+    TEAM_DISQUALIFICATION_CARD("Sarı+Kırmızı Ayrı (Diskalifiye)", false, 0, BallStateChange.NONE, "="),
+    TEAM_GREEN_CARD("Yeşil Kart (Fair Play)", true, 0, BallStateChange.NONE, "+"),
+
+    // ─── Kartlar — Rakip Takım ───
+    OPPONENT_YELLOW_CARD("Rakip Sarı Kart (Uyarı)", true, 0, BallStateChange.NONE, "!"),
+    OPPONENT_RED_CARD("Rakip Kırmızı Kart (+1)", true, 1, BallStateChange.POINT_HOME, "#"),
+    OPPONENT_EXPULSION_CARD("Rakip Sarı+Kırmızı Birlikte (İhraç)", true, 0, BallStateChange.NONE, "#"),
+    OPPONENT_DISQUALIFICATION_CARD("Rakip Sarı+Kırmızı Ayrı (Diskalifiye)", true, 0, BallStateChange.NONE, "#"),
+    OPPONENT_GREEN_CARD("Rakip Yeşil Kart (Fair Play)", false, 0, BallStateChange.NONE, "+");
+
+    val isCard: Boolean get() = this in CARD_RESULTS
+    val isTeamCard: Boolean get() = this in TEAM_CARD_RESULTS
+    val isOpponentCard: Boolean get() = this in OPPONENT_CARD_RESULTS
 
     companion object {
+        val TEAM_CARD_RESULTS = setOf(
+            TEAM_YELLOW_CARD, TEAM_RED_CARD, TEAM_EXPULSION_CARD, TEAM_DISQUALIFICATION_CARD, TEAM_GREEN_CARD
+        )
+        val OPPONENT_CARD_RESULTS = setOf(
+            OPPONENT_YELLOW_CARD, OPPONENT_RED_CARD, OPPONENT_EXPULSION_CARD, OPPONENT_DISQUALIFICATION_CARD, OPPONENT_GREEN_CARD
+        )
+        val CARD_RESULTS = TEAM_CARD_RESULTS + OPPONENT_CARD_RESULTS
+
         fun forServe() = listOf(SERVE_PERFECT, SERVE_POSITIVE, SERVE_NEUTRAL, SERVE_NEGATIVE, SERVE_ERROR)
         fun forReceive() = listOf(RECEIVE_PERFECT, RECEIVE_POSITIVE, RECEIVE_NEUTRAL, RECEIVE_NEGATIVE, RECEIVE_OVERPASS, RECEIVE_ERROR)
         fun forSpike() = listOf(ATTACK_PERFECT, ATTACK_POSITIVE, ATTACK_NEUTRAL, ATTACK_NEGATIVE, ATTACK_BLOCKED, ATTACK_ERROR)
@@ -170,9 +196,11 @@ enum class ActionResult(
         fun forGeneralPoint() = listOf(
             OPPONENT_SERVE_ERROR, OPPONENT_SPIKE_ERROR, OPPONENT_BLOCK_ERROR,
             OPPONENT_DOUBLE_TOUCH, OPPONENT_FOUR_TOUCH, OPPONENT_NET_TOUCH,
-            OPPONENT_ROTATION_ERROR, OPPONENT_FOOT_FAULT, OPPONENT_OTHER,
+            OPPONENT_ROTATION_ERROR, OPPONENT_FOOT_FAULT, OPPONENT_BALL_DROPPED, OPPONENT_OTHER,
             TEAM_DOUBLE_TOUCH, TEAM_FOUR_TOUCH, TEAM_NET_TOUCH,
-            TEAM_ROTATION_ERROR, TEAM_FOOT_FAULT, TEAM_BALL_LANDED, TEAM_OTHER
+            TEAM_ROTATION_ERROR, TEAM_FOOT_FAULT, TEAM_BALL_LANDED, TEAM_OTHER,
+            TEAM_YELLOW_CARD, TEAM_RED_CARD, TEAM_EXPULSION_CARD, TEAM_DISQUALIFICATION_CARD, TEAM_GREEN_CARD,
+            OPPONENT_YELLOW_CARD, OPPONENT_RED_CARD, OPPONENT_EXPULSION_CARD, OPPONENT_DISQUALIFICATION_CARD, OPPONENT_GREEN_CARD
         )
 
         // GeneralPointReason'dan ActionResult'a dönüşüm
@@ -195,6 +223,16 @@ enum class ActionResult(
                 GeneralPointReason.TEAM_FOOT_FAULT -> TEAM_FOOT_FAULT
                 GeneralPointReason.TEAM_BALL_LANDED -> TEAM_BALL_LANDED
                 GeneralPointReason.TEAM_OTHER -> TEAM_OTHER
+                GeneralPointReason.TEAM_YELLOW_CARD -> TEAM_YELLOW_CARD
+                GeneralPointReason.TEAM_RED_CARD -> TEAM_RED_CARD
+                GeneralPointReason.TEAM_EXPULSION_CARD -> TEAM_EXPULSION_CARD
+                GeneralPointReason.TEAM_DISQUALIFICATION_CARD -> TEAM_DISQUALIFICATION_CARD
+                GeneralPointReason.TEAM_GREEN_CARD -> TEAM_GREEN_CARD
+                GeneralPointReason.OPPONENT_YELLOW_CARD -> OPPONENT_YELLOW_CARD
+                GeneralPointReason.OPPONENT_RED_CARD -> OPPONENT_RED_CARD
+                GeneralPointReason.OPPONENT_EXPULSION_CARD -> OPPONENT_EXPULSION_CARD
+                GeneralPointReason.OPPONENT_DISQUALIFICATION_CARD -> OPPONENT_DISQUALIFICATION_CARD
+                GeneralPointReason.OPPONENT_GREEN_CARD -> OPPONENT_GREEN_CARD
             }
         }
     }
@@ -203,7 +241,9 @@ enum class ActionResult(
 enum class GeneralPointReason(
     val displayName: String,
     val emoji: String,
-    val forUs: Boolean  // true = bize sayı, false = rakibe sayı
+    val forUs: Boolean,  // true = bize sayı / rakip tarafı, false = rakibe sayı / bizim taraf
+    val isCard: Boolean = false,
+    val supportsPlayer: Boolean = false
 ) {
     // Rakip hataları (bize sayı)
     OPPONENT_SERVE_ERROR("Rakip Servis Hatası", "🏐", true),
@@ -217,12 +257,26 @@ enum class GeneralPointReason(
     OPPONENT_BALL_DROPPED("Rakip Top Düşürdü", "⬇️", true),
     OPPONENT_OTHER("Rakip Diğer Hata", "❓", true),
 
-    // Bizim takım hataları (rakibe sayı) - kişiye özel değil
-    TEAM_DOUBLE_TOUCH("Çift Top", "✌️", false),
+    // Bizim takım hataları (rakibe sayı)
+    TEAM_DOUBLE_TOUCH("Çift Top", "✌️", false, supportsPlayer = true),
     TEAM_FOUR_TOUCH("4 Top", "4️⃣", false),
-    TEAM_NET_TOUCH("File Hatası", "🕸️", false),
+    TEAM_NET_TOUCH("File Hatası", "🕸️", false, supportsPlayer = true),
     TEAM_ROTATION_ERROR("Pozisyon Hatası", "🔄", false),
-    TEAM_FOOT_FAULT("Ayak Hatası", "👟", false),
+    TEAM_FOOT_FAULT("Ayak Hatası", "👟", false, supportsPlayer = true),
     TEAM_BALL_LANDED("Top Yere Düştü", "⬇️", false),
-    TEAM_OTHER("Diğer Hata", "❓", false)
+    TEAM_OTHER("Diğer Hata", "❓", false),
+
+    // Kartlar — Bizim Takım / Oyuncu
+    TEAM_YELLOW_CARD("Sarı Kart (Uyarı)", "🟨", forUs = false, isCard = true, supportsPlayer = true),
+    TEAM_RED_CARD("Kırmızı Kart (-1)", "🟥", forUs = false, isCard = true, supportsPlayer = true),
+    TEAM_EXPULSION_CARD("Sarı+Kırmızı Birlikte (Setten İhraç)", "🟨🟥", forUs = false, isCard = true, supportsPlayer = true),
+    TEAM_DISQUALIFICATION_CARD("Sarı+Kırmızı Sırayla (Diskalifiye)", "🟨➕🟥", forUs = false, isCard = true, supportsPlayer = true),
+    TEAM_GREEN_CARD("Yeşil Kart (Fair Play)", "🟩", forUs = false, isCard = true, supportsPlayer = true),
+
+    // Kartlar — Rakip Takım
+    OPPONENT_YELLOW_CARD("Rakip Sarı Kart (Uyarı)", "🟨", forUs = true, isCard = true, supportsPlayer = false),
+    OPPONENT_RED_CARD("Rakip Kırmızı Kart (+1)", "🟥", forUs = true, isCard = true, supportsPlayer = false),
+    OPPONENT_EXPULSION_CARD("Rakip Sarı+Kırmızı Birlikte (İhraç)", "🟨🟥", forUs = true, isCard = true, supportsPlayer = false),
+    OPPONENT_DISQUALIFICATION_CARD("Rakip Sarı+Kırmızı Sırayla (Diskalifiye)", "🟨➕🟥", forUs = true, isCard = true, supportsPlayer = false),
+    OPPONENT_GREEN_CARD("Rakip Yeşil Kart (Fair Play)", "🟩", forUs = true, isCard = true, supportsPlayer = false)
 }

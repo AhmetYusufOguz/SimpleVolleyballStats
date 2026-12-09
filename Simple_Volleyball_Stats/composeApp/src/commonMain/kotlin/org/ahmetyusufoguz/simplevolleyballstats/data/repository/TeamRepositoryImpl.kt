@@ -25,6 +25,10 @@ class TeamRepositoryImpl(
         )
     }
 
+    override suspend fun updateTeamName(teamId: String, newName: String) = withContext(Dispatchers.IO) {
+        queries.updateTeamName(name = newName, id = teamId)
+    }
+
     override suspend fun getAllTeams(): Flow<List<Team>> {
         return queries.selectAllTeams()
             .asFlow()

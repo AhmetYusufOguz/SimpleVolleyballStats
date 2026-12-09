@@ -17,10 +17,15 @@ sealed class Route(val path: String) {
             }
         }
     }
-    /** Çift takım modu - ayrı bir ekran */
-    object DualTeamMatch : Route("dual-match/{homeTeamId}/{awayTeamId}") {
-        fun createPath(homeTeamId: String, awayTeamId: String) =
-            "dual-match/$homeTeamId/$awayTeamId"
+    /** Çift takım modu - ayrı bir ekran (matchId verilirse yarım kalan maça devam edilir) */
+    object DualTeamMatch : Route("dual-match/{homeTeamId}/{awayTeamId}?matchId={matchId}") {
+        fun createPath(homeTeamId: String, awayTeamId: String, matchId: String? = null): String {
+            return if (matchId != null) {
+                "dual-match/$homeTeamId/$awayTeamId?matchId=$matchId"
+            } else {
+                "dual-match/$homeTeamId/$awayTeamId"
+            }
+        }
     }
     /** Maç raporu ekranı */
     object MatchReport : Route("report/{matchId}") {

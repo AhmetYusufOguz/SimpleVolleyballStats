@@ -10,7 +10,8 @@ enum class AppTheme {
     LIGHT,
     DARK,
     COURT_GREEN,
-    OCEAN_BLUE
+    OCEAN_BLUE,
+    SVS_SIGNATURE
 }
 
 val LocalAppTheme = staticCompositionLocalOf { AppTheme.LIGHT }
@@ -39,6 +40,7 @@ fun SimpleVolleyballStatsTheme(
 
         AppTheme.COURT_GREEN -> courtGreenColorScheme()
         AppTheme.OCEAN_BLUE -> oceanBlueColorScheme()
+        AppTheme.SVS_SIGNATURE -> svsSignatureColorScheme()
     }
 
     CompositionLocalProvider(LocalAppTheme provides appTheme) {

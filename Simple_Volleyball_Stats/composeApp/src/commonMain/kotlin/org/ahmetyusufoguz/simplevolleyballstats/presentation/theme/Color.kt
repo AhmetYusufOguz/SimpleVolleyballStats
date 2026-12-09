@@ -35,3 +35,23 @@ fun oceanBlueColorScheme() = lightColorScheme(
     background = Color(0xFFE1F5FE),
     surface = Color(0xFFFFFFFF)
 )
+
+// SVS İmza Tema (İkondaki Lacivert • Kırmızı • Turuncu • Koyu Gri paleti)
+fun svsSignatureColorScheme() = lightColorScheme(
+    primary = Color(0xFF15375F),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD6E3F5),
+    onPrimaryContainer = Color(0xFF0A1D36),
+    secondary = Color(0xFFC11F2B),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFDAD9),
+    onSecondaryContainer = Color(0xFF410006),
+    tertiary = Color(0xFFF28820),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFE5CC),
+    onTertiaryContainer = Color(0xFF3E1F00),
+    background = Color(0xFFF7F8FA),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFE9ECF2),
+    onSurfaceVariant = Color(0xFF373737)
+)

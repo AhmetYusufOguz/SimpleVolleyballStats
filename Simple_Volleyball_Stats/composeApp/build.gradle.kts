@@ -103,8 +103,8 @@ android {
         applicationId = "org.ahmetyusufoguz.simplevolleyballstats"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 20
+        versionName = "1.10.0"
     }
     packaging {
         resources {

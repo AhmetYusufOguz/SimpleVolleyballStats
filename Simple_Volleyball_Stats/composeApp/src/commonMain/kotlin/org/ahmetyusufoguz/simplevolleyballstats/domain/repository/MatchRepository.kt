@@ -26,6 +26,7 @@ interface MatchRepository {
     suspend fun getActionsByMatch(matchId: String): Flow<List<Action>>
     suspend fun getActionsByMatchAndSet(matchId: String, setNumber: Int): List<Action>
     suspend fun getActionsByPlayer(playerId: String): Flow<List<Action>>
+    suspend fun getActionsByTeam(teamId: String): Flow<List<Action>>
     suspend fun deleteAction(actionId: String)
     suspend fun deleteLastAction(matchId: String)
 

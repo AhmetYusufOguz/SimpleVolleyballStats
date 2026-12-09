@@ -71,12 +71,12 @@ fun AddPlayerScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // İsim
+            // İsim (Opsiyonel)
             OutlinedTextField(
                 value = state.name,
                 onValueChange = { viewModel.updateName(it) },
-                label = { Text("Oyuncu Adı") },
-                placeholder = { Text("Örn: Ahmet Yılmaz") },
+                label = { Text("Oyuncu Adı (Opsiyonel)") },
+                placeholder = { Text("Boş bırakılırsa sadece numarası görünür") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -105,6 +105,17 @@ fun AddPlayerScreen(
                     )
                 }
             }
+
+            // Oyuncu Notu (Opsiyonel)
+            OutlinedTextField(
+                value = state.notes,
+                onValueChange = { viewModel.updateNotes(it) },
+                label = { Text("Oyuncu Notu (Opsiyonel)") },
+                placeholder = { Text("Örn: Çapraza vurmayı seviyor, kısa serviste zorlanıyor...") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Hata mesajı
             if (state.error != null) {

@@ -9,9 +9,17 @@ object ReportFormatter {
             appendLine("${report.homeTeamName}  ${report.homeSetsWon} - ${report.awaySetsWon}  ${report.awayTeamName}")
             appendLine("---------------------------------------")
             
-            appendLine("📋 Set Skorları:")
-            report.setScores.forEachIndexed { index, (home, away) ->
-                appendLine("  Set ${index + 1}: $home - $away")
+            if (report.isCumulative) {
+                appendLine("📋 Maç Sonuçları (Toplam Set: ${report.homeSetsWon} - ${report.awaySetsWon}):")
+                report.matchSummaries.forEachIndexed { index, m ->
+                    val statusTag = if (!m.isFinished) " (Devam ediyor)" else ""
+                    appendLine("  Maç ${index + 1} (vs ${m.opponentName}): ${m.setsWon} - ${m.setsLost}$statusTag")
+                }
+            } else {
+                appendLine("📋 Set Skorları:")
+                report.setScores.forEachIndexed { index, (home, away) ->
+                    appendLine("  Set ${index + 1}: $home - $away")
+                }
             }
             appendLine()
             
@@ -27,11 +35,14 @@ object ReportFormatter {
             appendActionRow("Savunma", report.teamStats.dig)
             appendActionRow("Pas", report.teamStats.set)
             appendLine()
-            
+
             appendLine("👤 OYUNCU İSTATİSTİKLERİ")
             appendLine("---------------------------------------")
             report.playerStats.forEach { stats ->
                 appendLine("▪ #${stats.player.number} ${stats.player.name}")
+                if (!stats.player.notes.isNullOrBlank()) {
+                    appendLine("   📝 Not: ${stats.player.notes}")
+                }
                 appendLine("   Puan: ${stats.totalPoints} | Hata: ${stats.totalErrors}")
                 
                 if (stats.serve.total > 0) {

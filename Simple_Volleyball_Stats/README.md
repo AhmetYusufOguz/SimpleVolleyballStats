@@ -1,133 +1,102 @@
 # SimpleVolleyballStats (SVS) 🏐
 
-> **Real-Time Performance Monitoring Application for Volleyball Players and Coaches**
+> **Fast, Offline-First Volleyball Match Tracking, Scouting & Analytics Application (v1.10.0)**
 
-This repository contains the source code for **SimpleVolleyballStats (SVS)**, developed as a **CSE 496 Graduation Project** at Gebze Technical University. The system provides a mobile-first solution for coaches and statisticians to instantly record match actions — serve, spike, block, dig, and more — without taking their eyes off the court, using both an intuitive touch UI and **AI-powered voice commands**.
+**SimpleVolleyballStats (SVS)** is a landscape-optimized Android/KMP application built for coaches, analysts, and tournament statisticians to record live volleyball matches using a zero-friction, button-only **DataVolley-inspired** workflow — completely offline with local persistence, instant match/cumulative reports, and native PDF export.
 
 ---
 
 ## ✨ Features
 
-### 📊 Match Tracking
-- **Single Team Mode:** Track one team's statistics against any opponent.
-- **Dual Team Mode:** Track both teams simultaneously in real-time on a single device, with a master/slave ViewModel synchronization architecture.
-- **Action Recording:** Record all standard volleyball actions with immediate outcome selection (Ace, Kill, Error, In-Play, etc.).
-- **Rally Log:** View a chronological log of all actions in the current set.
-- **Set & Match Management:** Automatic set transitions, set score tracking (best of 3 or 5), and match-end detection.
+### 📊 Live Match Tracking
+- **Single Team Mode:** Full-height court view on the left with a compact ScoreBoard stacked above a standardized **3×2 Action Panel** on the right.
+- **Dual Team Mode:** Scout both teams simultaneously on a single landscape screen using a **Master/Slave ViewModel** synchronization architecture.
+- **Unrestricted 6-Action Entry + DataVolley Quality Codes:** Record **Serve, Receive, Set, Spike, Block, Dig** at any moment without ball-state locks, with instant outcome selection (`#` Perfect, `+` Positive, `!` Neutral, `-` Negative, `/` Overpass/Blocked, `=` Error).
+- **Complementary Opponent Actions (Dual Team):** After recording an **Ace (`#`)**, **Blocked Spike (`/`)**, or **Stuff Block (`#`)**, a position-colored (`4-3-2` / `5-6-1`) 1-tap prompt lets you credit the opposing player's missed reception (`=`), block (`#`), or blocked attack (`/`) without double-counting points.
+- **Quick Point, Rule Faults, Cards (`±`) & Serve Controls:** Tap scoreboard `+1` / `−1` controls to adjust scores directly, use `🏐↔` to flip serving possession, or open the 3-tab `±` dialog for **Opponent Errors (+1)** (with automatic side-out rotation & Pos 1 server selection), **Team / Individual Rule Faults (-1)** (supporting optional player attribution for Net Touch, Foot Fault, and Double Touch while keeping Rotation Faults team-level), and **FIVB Cards** (**Yellow**, **Red**, **Yellow+Red Together / Expulsion**, **Yellow+Red Separate / Disqualification**, and **Green / Fair Play**) for both teams/players.
+- **Smart Auto-Selection:** Automatically switches active team after serve, selects the on-court **Setter (`P`)** after receive/dig, selects the front-row **Outside Hitter (`KS`)** after a non-error set, and selects the **Position 1** server after side-out rotations (including `±` points; toggleable in Settings).
+- **Configurable Match Rules:** Supports **Best of 5** (3 sets to win) or **Best of 3** (2 sets to win), with selectable regular-set target scores (**25, 21, or 15 points**) and automatic **15-point tie-break** decider sets.
+- **Pause, Resume & Safe Exit:** Save unfinished matches and resume from the Home screen's **"Devam Et"** card & scrollable modal dialog, finish and generate reports, or discard without saving — with inline team name editing before saving.
 
-### 👥 Team & Roster Management
-- Create and manage multiple teams with full player rosters.
-- Define player positions (Setter, Outside Hitter, Middle Blocker, Libero, etc.).
-- Manage **starting lineups** with court position assignment (1–6).
-- Handle **player substitutions** and **libero** rotations during live matches.
+### 👥 Team, Roster & In-Match Court Management
+- **Number-Only Quick Setup:** Create teams and add rosters rapidly by entering jersey numbers (`"1 4 7 12"` or `"1-12"`); player names are optional. Teams with fewer than 6 players prompt to add missing numbers before starting a match.
+- **Roles & Scouting Notes:** Assign positions (`P`, `PÇ`, `KS`, `OO`, `L`) and custom player notes both before and during live matches.
+- **Live Court Controls:**
+  - **Pastel Position-Coded Court Tiles:** On-court player cards (as well as substitution and complementary action grids) use soft, low-saturation position colors (`P` blue, `PÇ` rose, `KS` sage green, `OO` lavender, `L` warm gold) for instant visual recognition.
+  - **Start-Empty & Tap-to-Assign:** Skip pre-match lineup setup with **"⚡ Boş Başla (Sahada Diz)"** (or start with partial slots) and tap any empty `+` slot during the match to assign a bench player or add a jersey number on the spot.
+  - **Court-Mirrored Substitutions (`4-3-2` / `5-6-1`):** On-court players mirror their exact court positions; Liberos are locked from regular subs; cross-position substitutions let you either **update** the incoming player's position or **keep** their existing role (e.g. `P ↔ PÇ` double-subs).
+  - **Rotation-Safe Multi-Libero Support (`L`):** Single-tap toggle for 1 libero or selector menu for multiple liberos. Tracks the Libero's active rotated court slot so rotations never misplace the Middle Blocker (`OO`), automatically exits when rotating to the front row, and works consistently across both Single and Dual Team modes.
+  - **Rotation & Position Swap:** One-tap rotation and 2-tap **in-match court position swapping**.
+- **Safe Deletion:** Confirmation dialogs protect against accidentally deleting teams, players, or unfinished/finished matches.
 
-### 🎤 AI Voice Command Integration (Push-to-Talk)
-- Record actions **hands-free** by holding the microphone button.
-- Audio is sent to a local FastAPI backend server over LAN (Wi-Fi).
-- **OpenAI Whisper** transcribes speech using volleyball-specific context prompts for higher accuracy.
-- **Google Gemini LLM** parses the transcript into a structured action JSON object.
-- Supports multiple languages: Turkish 🇹🇷, English 🇬🇧, German 🇩🇪, French 🇫🇷, Spanish 🇪🇸.
+### 📈 Scouting Reports & Customizable Native PDF Export
+- **Match Reports:** Set-by-set scores, team totals, DataVolley efficiency/positivity metrics (`Pos %`, `Eff %`), **role-aware player summary badges** (Libero `Manşet/Sav.` + `Pozitif %`, Setter `Pas %` + `Pozitif %`, attackers `Sayı / Hata / Net / Poz %`), per-player & team-level **Rule Faults & Card badges**, jersey-number/points/errors/activity sorting, concise **Tehdit** / **Hedef** highlights, vertically stacked action-ordered scouting notes (`Smaç → Karşılama → Servis → Blok → Savunma → Pas`) with role-aware fallbacks, an embedded **DataVolley 6×6 Symbol Guide**, and bottom-right **`SVS-AYO月 v1.10.0`** signature.
+- **Per-Player Pie Charts:** Fixed 3×2 action breakdown charts (`Serve`, `Receive`, `Spike`, `Block`, `Dig`, `Set`) for every player, plus custom scouting notes.
+- **Cumulative Multi-Match Team Reports:** Aggregates stats across all saved matches (finished and unfinished) on the Team Detail screen, with total sets won/lost, a full match results popup, and live **"Anlık Rapor"** access for in-progress matches.
+- **Customizable Native PDF Export:** Opens an export options dialog before generating multi-page PDFs (Android `PdfDocument` + `FileProvider`) — choose **Page Layout** (**Yatay Geniş 842×520** 6-column single-row player cards by default, or **Dikey A4 595×842**), pick **Player Summary Metric Mode** (`Mevkiye Göre`, `Genel Pozitif %`, `Klasik (Sayı/Net)`), include team & player **Rule Faults / Cards**, toggle **Tehdit/Hedef**, **Player Notes**, **Individual Player Cards**, **Hide 0-Action Players**, and the **DataVolley Symbol Table**, pick **Sort Order** (`Forma No`, `En Çok Sayı`, `En Çok Aksiyon`), filter which matches (with **Select All**) or teams are included, and stamp the bottom-right raster **`[icon] SVS-AYO月 v1.10.0`** signature.
 
-### 📈 Statistics & Reports
-- Detailed **per-player statistics** tables (Total, `#`/Perfect, `+`/Good, `-`/Poor, `=`/Error).
-- **Team-wide aggregate** statistics by action type.
-- **Match Report:** View a full summary including set scores, team stats, and individual efficiency breakdowns.
-- **Share Report:** Export a cleanly formatted text report (emoji-enhanced for readability) via any sharing app (WhatsApp, etc.).
+### ⚙️ Settings & DataVolley Reference
+- **2-Column Landscape Settings:** Theme switcher (`Açık`, `Koyu`, `Saha Yeşili`, `Okyanus Mavisi`, and **`月 SVS İmza`** inspired by the app icon's navy/crimson/orange palette), Match Format & Rules, and Smart Auto-Selection toggle.
+- **Interactive DataVolley 6×6 Matrix Guide:** Color-coded action & quality reference table with a **Full-Screen** viewer, Positivity/Efficiency formulas, and position legend.
+- **Database Summary & Cleanup:** Live counts for Teams, Players, Finished Matches, and Unfinished Matches, with confirmation dialogs to clear unfinished matches or reset all data.
 
 ---
 
 ## 🏗️ Architecture
 
-This project follows a **Clean Architecture** pattern with a **decoupled monorepo** structure.
+This project follows **Clean Architecture** with **MVI** (`MatchIntent` → `MatchViewModel` → `MatchState`).
 
-### Mobile Client (KMP)
+```text
+composeApp/src/commonMain/kotlin/.../
+├── presentation/
+│   ├── screens/
+│   │   ├── home/          # Home hub, unfinished match banner, quick team creation
+│   │   ├── match/         # Single & Dual team match screens, court & roster dialogs
+│   │   ├── report/        # Match report screen & PieChart components
+│   │   ├── team/          # Team detail, cumulative stats & player management
+│   │   └── settings/      # Match rules, themes, DataVolley 6x6 matrix & DB management
+│   ├── navigation/        # Compose Navigation graph
+│   └── theme/             # Material 3 themes (Light, Dark, Court Green, Ocean Blue, 月 SVS İmza)
+├── domain/
+│   ├── model/             # Team, Player, Match, Action, ActionResult, AppSettings
+│   ├── repository/        # Repository interfaces
+│   ├── service/           # MatchReportGenerator, ReportFormatter, ShareManager (expect/actual)
+│   └── usecase/           # JerseyNumberParser & domain use cases
+└── data/
+    ├── local/             # SQLDelight database & driver factory
+    └── repository/        # SQLDelight & DataStore repository implementations
 ```
-presentation/
-├── screens/
-│   ├── home/          # Team list & navigation hub
-│   ├── match/         # Single & Dual team match screens + ViewModel
-│   ├── report/        # Match report viewer
-│   ├── team/          # Team detail & player management
-│   └── settings/      # App settings (server URL, language)
-├── navigation/        # Compose Navigation graph
-└── theme/             # Material 3 design tokens
-
-domain/
-├── model/             # Core data models (Team, Player, Match, Action, MatchState)
-├── repository/        # Repository interfaces
-├── service/           # AudioRecorder, VoiceService, VoiceInputService,
-│                      #   MatchReportGenerator, ShareManager, ActionQueue
-└── usecase/           # Business logic use cases
-
-data/
-├── local/             # SQLDelight database & driver factory
-└── repository/        # Repository implementations
-```
-
-### Key Architectural Decisions
-
-| Decision | Rationale |
-|---|---|
-| **Kotlin Multiplatform (KMP)** | Shared business logic across Android and iOS from a single codebase |
-| **Jetpack Compose** | Declarative UI with reactive state management |
-| **MVI Pattern** (`MatchIntent` → `MatchViewModel` → `MatchState`) | Unidirectional data flow for predictable state |
-| **Koin DI (Singleton)** | `AudioRecorder`, `VoiceService`, `HttpClient` are shared singletons; ViewModels are factories |
-| **`collectAsStateWithLifecycle`** | Lifecycle-aware state collection prevents recomposition on destroyed screens |
-| **`BackHandler` for safe exit** | Stops hardware resources (microphone) on the IO thread *before* popping the back stack, eliminating the "White Screen" freeze on navigation |
-| **Idempotent `stopRecording()`** | Race condition protection: no-op if recording was already stopped |
-| **SQLDelight** | Type-safe SQL with offline-first data persistence |
 
 ---
 
 ## 🛠️ Tech Stack
 
-### Client Application (Android / iOS)
-
 | Layer | Technology |
 |---|---|
-| Language | Kotlin (Multiplatform) |
-| UI | Jetpack Compose / Compose Multiplatform |
+| Language | Kotlin Multiplatform (Android target active) |
+| UI | Jetpack Compose / Compose Multiplatform (Material 3, landscape-optimized) |
 | State Management | `StateFlow` + MVI (`MatchIntent`) |
 | Dependency Injection | Koin |
 | Local Database | SQLDelight (SQLite) |
-| Networking | Ktor Client |
-| Serialization | Kotlinx Serialization |
-| Lifecycle | `androidx.lifecycle.viewmodel.compose` |
-| Audio | Android `MediaRecorder` API |
+| Preferences | Jetpack DataStore (`preferences-core`) |
+| PDF Generation | Android `android.graphics.pdf.PdfDocument` + `FileProvider` |
 | Navigation | Compose Navigation |
-
-### Local Backend Server (AI Processing)
-
-| Layer | Technology |
-|---|---|
-| Language | Python 3 |
-| Framework | FastAPI + Uvicorn |
-| Speech-to-Text | OpenAI Whisper API (`whisper-1`) |
-| NLP / Parsing | Google Gemini API (`google-genai`, `gemini-2.5-flash`) |
-| Multipart Upload | `python-multipart` |
 
 ---
 
 ## 📁 Repository Structure
 
-```
-SVS_bitirme/
-│
-├── Simple_Volleyball_Stats/    # Kotlin Multiplatform client application
-│   ├── composeApp/
-│   │   └── src/
-│   │       ├── commonMain/    # Shared Kotlin code (UI, domain, data)
-│   │       ├── androidMain/   # Android-specific implementations
-│   │       └── iosMain/       # iOS-specific implementations (expect/actual)
-│   ├── iosApp/                # Xcode project entry point for iOS
-│   └── build.gradle.kts
-│
-├── Local_Server/               # Python backend for voice processing
-│   ├── main.py                 # FastAPI application (STT + LLM pipeline)
-│   ├── llm_parser.py           # Gemini-based action JSON extractor
-│   └── requirements.txt        # Python dependencies
-│
-└── README.md
+```text
+SimpleVolleyballStats/
+└── Simple_Volleyball_Stats/
+    ├── composeApp/
+    │   └── src/
+    │       ├── commonMain/    # Shared UI, domain, SQLDelight schema & data layer
+    │       ├── androidMain/   # Android entry point, adaptive 月 icon, SQLDelight driver, PDF ShareManager
+    │       └── iosMain/       # iOS driver/share stubs
+    ├── iosApp/                # Xcode wrapper project
+    ├── build.gradle.kts
+    └── README.md
 ```
 
 ---
@@ -135,53 +104,15 @@ SVS_bitirme/
 ## 🚀 Getting Started
 
 ### Prerequisites
-
-- **Android Studio** (Hedgehog or later) with KMP plugin
+- **Android Studio** (with KMP/Compose support)
 - **JDK 17+**
-- **Python 3.10+**
-- **OpenAI API Key** (for Whisper)
-- **Google AI API Key** (for Gemini)
-- Both the development machine and the Android device must be on the **same Wi-Fi network**
 
-### 1. Run the Local Backend Server
-
-```bash
-# Navigate to the server directory
-cd Local_Server
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Set your API keys as environment variables
-export OPENAI_API_KEY="sk-..."
-export GEMINI_API_KEY="AIza..."
-
-# Start the server
-python main.py
-```
-
-The server will start at `http://0.0.0.0:8000`. Note the machine's local IP address (e.g., `192.168.1.X`).
-
-**API Endpoints:**
-- `GET /health` — Health check
-- `POST /api/v1/transcribe` — Main endpoint: accepts `audio` (file) + `language` (string)
-- `POST /api/v1/parse-text` — Debug endpoint: bypasses Whisper, sends text directly to LLM
-
-### 2. Run the Android Client
-
-1. Open `Simple_Volleyball_Stats/` in Android Studio.
-2. Sync Gradle.
-3. Launch the app on a device or emulator.
-4. Go to **Settings** and enter the server's local IP address (e.g., `http://192.168.1.X:8000`).
-5. Grant microphone permission when prompted.
-
-> **Note:** The app uses `android:usesCleartextTraffic="true"` to allow HTTP connections on the local network during development. For production, use HTTPS.
-
-> 💡 **Pro Tip — USB Debugging (No Wi-Fi required):** If testing via USB cable, run the following command in your terminal to forward the server port to the device:
-> ```bash
-> adb reverse tcp:8000 tcp:8000
-> ```
-> Then set the app's server URL to `http://localhost:8000`. No shared Wi-Fi network needed.
+### Build & Run (Android)
+1. Open `Simple_Volleyball_Stats/` in Android Studio (or run via CLI).
+2. Sync Gradle and run on an Android device or emulator (landscape orientation recommended):
+   ```bash
+   ./gradlew :composeApp:compileDebugKotlinAndroid
+   ```
 
 ---
 
@@ -189,29 +120,25 @@ The server will start at `http://0.0.0.0:8000`. Note the machine's local IP addr
 
 `DualTeamMatchScreen` runs two `MatchViewModel` instances simultaneously:
 
-- **Home ViewModel (Master):** The single source of truth for score, serving side, set count, and match state.
-- **Away ViewModel (Slave):** Only records actions and statistics. It does **not** update the score; instead, it emits a `lastAction` that the master observes via `LaunchedEffect`.
+- **Home ViewModel (Master):** Single source of truth for score, serving team, set count, match rules, and DB match row.
+- **Away ViewModel (Slave):** Records away-team actions and stats, syncing score/serve/set/ball-state from Master via `SyncPeerState`.
 
-```
+```text
 [Away action recorded]
        ↓
-awayState.lastAction changes
+awayState.lastAction updates
        ↓
-LaunchedEffect on master screen
+LaunchedEffect in DualTeamMatchScreen
        ↓
-homeViewModel.handleIntent(AddHomePoint / AddAwayPoint)
+homeViewModel.handleIntent(AddHomePoint / AddAwayPoint / UpdateBallState)
        ↓
 homeState updates → LaunchedEffect → awayViewModel.SyncPeerState(...)
 ```
 
-This prevents score desynchronization and keeps a single DB record per match.
+Complementary opponent stats (e.g., missed reception on Ace, block on Blocked Spike) are recorded via `RecordComplementaryAction` without mutating score or rotation.
 
 ---
 
 ## 📄 License
 
-This project was developed for academic purposes as a graduation thesis. All rights reserved.
-
----
-
-*Developed by Ahmet Yusuf Oğuz — Gebze Technical University, CSE 496, 2025–2026*
+Developed by **Ahmet Yusuf Oğuz** — Gebze Technical University (CSE 496), 2025–2026. All rights reserved.

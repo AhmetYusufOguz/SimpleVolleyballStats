@@ -10,4 +10,13 @@ interface SettingsRepository {
 
     fun getLanguage(): Flow<AppLanguage>
     suspend fun setLanguage(language: AppLanguage)
+
+    fun getSmartSelection(): Flow<Boolean>
+    suspend fun setSmartSelection(enabled: Boolean)
+
+    fun getMaxSets(): Flow<Int>
+    suspend fun setMaxSets(maxSets: Int)
+
+    fun getSetTargetScore(): Flow<Int>
+    suspend fun setSetTargetScore(targetScore: Int)
 }

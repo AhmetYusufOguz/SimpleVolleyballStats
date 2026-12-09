@@ -46,6 +46,19 @@ fun AppNavigation(
                 onStartDualMatch = { homeTeamId, awayTeamId ->
                     navController.navigate(Route.DualTeamMatch.createPath(homeTeamId, awayTeamId))
                 },
+                onContinueMatch = { match ->
+                    if (!match.awayTeamId.isNullOrBlank()) {
+                        navController.navigate(
+                            Route.DualTeamMatch.createPath(
+                                homeTeamId = match.homeTeamId,
+                                awayTeamId = match.awayTeamId,
+                                matchId = match.id
+                            )
+                        )
+                    } else {
+                        navController.navigate(Route.Match.createPath(match.homeTeamId, match.id))
+                    }
+                },
                 onSettingsClick = {
                     navController.navigate(Route.Settings.path)
                 }
@@ -77,8 +90,18 @@ fun AppNavigation(
                 onStartMatchClick = {
                     navController.navigate(Route.Match.createPath(teamId))
                 },
-                onContinueMatchClick = { matchId ->
-                    navController.navigate(Route.Match.createPath(teamId, matchId))
+                onContinueMatchClick = { match ->
+                    if (!match.awayTeamId.isNullOrBlank()) {
+                        navController.navigate(
+                            Route.DualTeamMatch.createPath(
+                                homeTeamId = match.homeTeamId,
+                                awayTeamId = match.awayTeamId,
+                                matchId = match.id
+                            )
+                        )
+                    } else {
+                        navController.navigate(Route.Match.createPath(match.homeTeamId, match.id))
+                    }
                 },
                 onMatchReportClick = { matchId ->
                     navController.navigate(Route.MatchReport.createPath(matchId))
@@ -116,7 +139,9 @@ fun AppNavigation(
             MatchScreen(
                 teamId = teamId,
                 matchId = matchId,
-                onBackClick = { navController.popBackStack() }
+                onBackClick = {
+                    if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                }
             )
         }
 
@@ -125,15 +150,25 @@ fun AppNavigation(
             route = Route.DualTeamMatch.path,
             arguments = listOf(
                 navArgument("homeTeamId") { type = NavType.StringType },
-                navArgument("awayTeamId") { type = NavType.StringType }
+                navArgument("awayTeamId") { type = NavType.StringType },
+                navArgument("matchId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
             )
         ) { backStackEntry ->
             val homeTeamId = backStackEntry.arguments?.getString("homeTeamId") ?: return@composable
             val awayTeamId = backStackEntry.arguments?.getString("awayTeamId") ?: return@composable
+            val matchId = backStackEntry.arguments?.getString("matchId")
             DualTeamMatchScreen(
                 homeTeamId = homeTeamId,
                 awayTeamId = awayTeamId,
-                onBackClick = { navController.popBackStack() }
+                matchId = matchId,
+                // Sadece bu ekran hâlâ en üstteyse geri dön — çift çağrıda ana ekranı atmayı önler
+                onBackClick = {
+                    if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                }
             )
         }
 
@@ -149,11 +184,10 @@ fun AppNavigation(
             MatchReportRoute(
                 matchId = matchId,
                 onBackClick = { navController.popBackStack() },
-                onShareReport = { report ->
+                onShareReport = { report, options ->
                     scope.launch {
                         try {
-                            val formattedText = org.ahmetyusufoguz.simplevolleyballstats.domain.service.ReportFormatter.formatToShareableText(report)
-                            shareManager.shareText(formattedText)
+                            shareManager.shareReportAsPdf(report, options)
                         } catch (e: Exception) {
                             println("Share Error: ${e.message}")
                         }

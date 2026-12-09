@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ahmetyusufoguz.simplevolleyballstats.domain.model.MatchStatus
+import org.ahmetyusufoguz.simplevolleyballstats.domain.model.Player
 import org.ahmetyusufoguz.simplevolleyballstats.domain.model.Team
+import org.ahmetyusufoguz.simplevolleyballstats.domain.usecase.team.JerseyNumberParser
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.MatchRepository
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.PlayerRepository
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.TeamRepository
@@ -24,6 +27,7 @@ class HomeViewModel(
 
     init {
         handleIntent(HomeIntent.LoadTeams)
+        observeUnfinishedMatches()
     }
 
     fun handleIntent(intent: HomeIntent) {
@@ -33,6 +37,24 @@ class HomeViewModel(
             is HomeIntent.HideCreateDialog -> hideCreateDialog()
             is HomeIntent.CreateTeam -> createTeam(intent.name)
             is HomeIntent.DeleteTeam -> deleteTeam(intent.teamId)
+            is HomeIntent.DeleteUnfinishedMatch -> deleteUnfinishedMatch(intent.matchId)
+        }
+    }
+
+    private fun observeUnfinishedMatches() {
+        viewModelScope.launch {
+            matchRepository.getAllMatches()
+                .catch { /* yoksay */ }
+                .collect { allMatches ->
+                    val unfinished = allMatches.filter { it.status != MatchStatus.FINISHED }
+                    _state.update { it.copy(unfinishedMatches = unfinished) }
+                }
+        }
+    }
+
+    private fun deleteUnfinishedMatch(matchId: String) {
+        viewModelScope.launch {
+            matchRepository.deleteMatch(matchId)
         }
     }
 
@@ -83,6 +105,52 @@ class HomeViewModel(
     private fun deleteTeam(teamId: String) {
         viewModelScope.launch {
             teamRepository.deleteTeam(teamId)
+        }
+    }
+
+    /**
+     * Turnuvada sahada ilk kez görülen bir takımı forma numaralarıyla ("4 7 10 12 15 18") saniyeler içinde oluşturur
+     * veya aynı isimde takım zaten varsa eksik numaraları o takıma ekler.
+     */
+    fun createOrUpdateQuickTeam(
+        rawTeamName: String,
+        numbersInput: String,
+        defaultLabel: String = "Rakip",
+        onTeamReady: (String) -> Unit
+    ) {
+        val numbers = JerseyNumberParser.parse(numbersInput)
+        viewModelScope.launch {
+            val cleanName = rawTeamName.trim()
+            val existingTeam = if (cleanName.isNotEmpty()) {
+                _state.value.teams.map { it.team }.find { it.name.equals(cleanName, ignoreCase = true) }
+            } else null
+
+            val targetTeam = if (existingTeam != null) {
+                existingTeam
+            } else {
+                val finalName = cleanName.ifEmpty {
+                    val nextIdx = _state.value.teams.size + 1
+                    "$defaultLabel $nextIdx"
+                }
+                val created = Team.create(finalName)
+                teamRepository.createTeam(created)
+                created
+            }
+
+            // Numaraları ekle
+            numbers.forEach { num ->
+                val player = Player.create(
+                    teamId = targetTeam.id,
+                    number = num,
+                    name = "",
+                    position = null
+                )
+                try {
+                    playerRepository.addPlayer(player)
+                } catch (_: Exception) {}
+            }
+
+            onTeamReady(targetTeam.id)
         }
     }
 }

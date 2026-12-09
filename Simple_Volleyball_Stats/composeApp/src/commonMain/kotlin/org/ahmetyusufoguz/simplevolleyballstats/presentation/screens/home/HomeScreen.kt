@@ -1,5 +1,6 @@
 package org.ahmetyusufoguz.simplevolleyballstats.presentation.screens.home
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,14 +13,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import org.ahmetyusufoguz.simplevolleyballstats.domain.model.Match
 import org.ahmetyusufoguz.simplevolleyballstats.domain.model.Team
+import org.ahmetyusufoguz.simplevolleyballstats.domain.usecase.team.JerseyNumberParser
+import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.koinInject
+import simplevolleyballstats.composeapp.generated.resources.Res
+import simplevolleyballstats.composeapp.generated.resources.svs_icon
 
 /**
  * Ana Ekran — İki ana buton:
@@ -34,6 +43,7 @@ fun HomeScreen(
     onTeamsListClick: () -> Unit = {},
     onStartSingleMatch: (teamId: String) -> Unit = {},
     onStartDualMatch: (homeTeamId: String, awayTeamId: String) -> Unit = { _, _ -> },
+    onContinueMatch: (Match) -> Unit = {},
     onSettingsClick: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
@@ -53,17 +63,29 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "🏐 Simple Volleyball Stats",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(Res.drawable.svs_icon),
+                            contentDescription = "SVS İkonu",
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
-                        Text(
-                            text = "Voleybol istatistik takip sistemi",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column {
+                            Text(
+                                text = "Simple Volleyball Stats",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Voleybol istatistik takip sistemi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -77,36 +99,86 @@ fun HomeScreen(
             )
         }
     ) { padding ->
+        var showUnfinishedMatchesDialog by remember { mutableStateOf(false) }
+        var unfinishedMatchPendingDelete by remember { mutableStateOf<Match?>(null) }
+
+        val delMatch = unfinishedMatchPendingDelete
+        if (delMatch != null) {
+            AlertDialog(
+                onDismissRequest = { unfinishedMatchPendingDelete = null },
+                title = { Text("Devam Eden Maçı Sil", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("'${delMatch.homeTeamName} vs ${delMatch.awayTeamName}' (Set ${delMatch.currentSet}, Skor ${delMatch.homeScore}-${delMatch.awayScore}) maçı ve tüm kayıtları kalıcı olarak silinecek. Emin misiniz?")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.handleIntent(HomeIntent.DeleteUnfinishedMatch(delMatch.id))
+                            unfinishedMatchPendingDelete = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Sil")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { unfinishedMatchPendingDelete = null }) {
+                        Text("İptal")
+                    }
+                }
+            )
+        }
+
+        if (showUnfinishedMatchesDialog) {
+            UnfinishedMatchesDialog(
+                matches = state.unfinishedMatches,
+                onContinueClick = { match ->
+                    showUnfinishedMatchesDialog = false
+                    onContinueMatch(match)
+                },
+                onDeleteClick = { match ->
+                    unfinishedMatchPendingDelete = match
+                },
+                onDismiss = { showUnfinishedMatchesDialog = false }
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Logo / İkon alanı
-            Text(
-                text = "🏐",
-                fontSize = 48.sp
-            )
+            // Kompakt Logo / Başlık alanı (yatay ekranda butonlara bol yer bırakır)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(Res.drawable.svs_icon),
+                    contentDescription = "SVS Logo",
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                Column {
+                    Text(
+                        text = "SVS",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Simple Volleyball Stats",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = "SVS",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Text(
-                text = "Simple Volleyball Stats",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(20.dp))
 
             // Ana butonlar — yatay düzen (landscape)
             Row(
@@ -118,24 +190,36 @@ fun HomeScreen(
                 MainActionCard(
                     icon = "🏐",
                     title = "Maç Başlat",
-                    subtitle = "",
+                    subtitle = "Yeni tekli veya çiftli maç",
                     containerColor = MaterialTheme.colorScheme.primary,
                     onClick = { showMatchModeDialog = true },
                     modifier = Modifier.weight(1f)
                 )
 
+                // ▶️ Devam Eden Maçlar (yalnızca yarım kalan maç varsa görünür)
+                if (state.unfinishedMatches.isNotEmpty()) {
+                    MainActionCard(
+                        icon = "▶️",
+                        title = "Devam Et (${state.unfinishedMatches.size})",
+                        subtitle = "Yarım kalan maçlar",
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        onClick = { showUnfinishedMatchesDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 // 📋 Takımlar butonu
                 MainActionCard(
                     icon = "📋",
                     title = "Takımlar",
-                    subtitle = "",
+                    subtitle = "Kadro, maçlar & raporlar",
                     containerColor = MaterialTheme.colorScheme.secondary,
                     onClick = onTeamsListClick,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Alt bilgi
             if (state.teams.isNotEmpty()) {
@@ -165,15 +249,16 @@ fun HomeScreen(
         )
     }
 
-    // ─── Dialog 2: Takım Seçimi ───
+    // ─── Dialog 2: Takım Seçimi (veya Hızlı Takım & Kadro Kurulumu) ───
     if (showTeamSelectDialog) {
         TeamSelectDialog(
-            teams = state.teams.map { it.team },
+            teams = state.teams,
             title = when (selectedMatchMode) {
                 MatchMode.SINGLE -> "Takımınızı Seçin"
                 MatchMode.DUAL -> "Ev Sahibi Takımı Seçin"
                 else -> "Takım Seçin"
             },
+            defaultQuickName = if (selectedMatchMode == MatchMode.DUAL) "Ev Sahibi" else "Takım",
             onTeamSelected = { teamId ->
                 showTeamSelectDialog = false
                 when (selectedMatchMode) {
@@ -187,19 +272,49 @@ fun HomeScreen(
                     else -> {}
                 }
             },
+            onCreateQuickTeam = { name, numbersInput ->
+                viewModel.createOrUpdateQuickTeam(
+                    rawTeamName = name,
+                    numbersInput = numbersInput,
+                    defaultLabel = if (selectedMatchMode == MatchMode.DUAL) "Ev Sahibi" else "Takım"
+                ) { newTeamId ->
+                    showTeamSelectDialog = false
+                    when (selectedMatchMode) {
+                        MatchMode.SINGLE -> onStartSingleMatch(newTeamId)
+                        MatchMode.DUAL -> {
+                            selectedHomeTeamId = newTeamId
+                            showDualTeamSelectDialog = true
+                        }
+                        else -> {}
+                    }
+                }
+            },
             onDismiss = { showTeamSelectDialog = false }
         )
     }
 
-    // ─── Dialog 3: Çift Takım — Deplasman Seçimi ───
+    // ─── Dialog 3: Çift Takım — Deplasman Seçimi (veya Hızlı Rakip Kurulumu) ───
     if (showDualTeamSelectDialog && selectedHomeTeamId != null) {
         TeamSelectDialog(
-            teams = state.teams.map { it.team }.filter { it.id != selectedHomeTeamId },
+            teams = state.teams.filter { it.team.id != selectedHomeTeamId },
             title = "Deplasman Takımını Seçin",
+            defaultQuickName = "Rakip",
             onTeamSelected = { awayTeamId ->
                 showDualTeamSelectDialog = false
                 onStartDualMatch(selectedHomeTeamId!!, awayTeamId)
                 selectedHomeTeamId = null
+            },
+            onCreateQuickTeam = { name, numbersInput ->
+                val homeId = selectedHomeTeamId!!
+                viewModel.createOrUpdateQuickTeam(
+                    rawTeamName = name,
+                    numbersInput = numbersInput,
+                    defaultLabel = "Rakip"
+                ) { newAwayId ->
+                    showDualTeamSelectDialog = false
+                    selectedHomeTeamId = null
+                    onStartDualMatch(homeId, newAwayId)
+                }
             },
             onDismiss = {
                 showDualTeamSelectDialog = false
@@ -222,6 +337,123 @@ fun HomeScreen(
 /** Maç modu enum */
 private enum class MatchMode { SINGLE, DUAL }
 
+// ─── Yarım Kalan Maçlar Pop-up Penceresi ───
+
+@Composable
+private fun UnfinishedMatchesDialog(
+    matches: List<Match>,
+    onContinueClick: (Match) -> Unit,
+    onDeleteClick: (Match) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .widthIn(max = 600.dp)
+                .fillMaxHeight(0.84f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "▶️ Devam Eden Maçlar (${matches.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("Kapat")
+                    }
+                }
+
+                HorizontalDivider()
+
+                if (matches.isEmpty()) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Devam eden maç bulunmuyor.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) {
+                        items(matches, key = { it.id }) { match ->
+                            val isDual = !match.awayTeamId.isNullOrBlank()
+                            Surface(
+                                onClick = { onContinueClick(match) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = "Devam Et",
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${match.homeTeamName} vs ${match.awayTeamName}",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${if (isDual) "Çift Takım" else "Tek Takım"} • Set ${match.currentSet} (${match.homeSetsWon}-${match.awaySetsWon}) • Skor: ${match.homeScore}-${match.awayScore}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteClick(match) }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Sil",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ─── Ana Aksiyon Kartı ───
 
 @Composable
@@ -235,7 +467,6 @@ private fun MainActionCard(
 ) {
     Card(
         modifier = modifier
-            .heightIn(min = 80.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
@@ -243,8 +474,8 @@ private fun MainActionCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+                .fillMaxWidth()
+                .padding(vertical = 20.dp, horizontal = 12.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -373,73 +604,239 @@ private fun MatchModeDialog(
 
 @Composable
 private fun TeamSelectDialog(
-    teams: List<Team>,
+    teams: List<TeamWithStats>,
     title: String,
+    defaultQuickName: String = "Rakip",
     onTeamSelected: (String) -> Unit,
+    onCreateQuickTeam: (teamName: String, numbersInput: String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    var showQuickCreateMode by remember { mutableStateOf(teams.isEmpty()) }
+    var quickTeamName by remember { mutableStateOf("") }
+    var existingPlayerCountForQuick by remember { mutableIntStateOf(0) }
+    var quickNumbersText by remember { mutableStateOf("") }
+    val parsedNumbers = remember(quickNumbersText) { JerseyNumberParser.parse(quickNumbersText) }
+    val totalAfterAdd = existingPlayerCountForQuick + parsedNumbers.size
+    val neededMore = (6 - existingPlayerCountForQuick).coerceAtLeast(1)
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
-        text = {
-            if (teams.isEmpty()) {
-                Column(
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.75f)
+                .widthIn(max = 620.dp)
+                .fillMaxHeight(0.88f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
+                // Üst Başlık Satırı
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🏐", fontSize = 48.sp)
-                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Henüz takım yok.\nÖnce Takımlar bölümünden takım oluşturun.",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (showQuickCreateMode) "⚡ Hızlı Takım & Kadro Kur" else title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.heightIn(max = 300.dp)
-                ) {
-                    items(teams, key = { it.id }) { team ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onTeamSelected(team.id) },
-                            shape = RoundedCornerShape(10.dp)
+                    if (teams.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = { showQuickCreateMode = !showQuickCreateMode },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = if (showQuickCreateMode) "📋 Kayıtlı Takımlar" else "⚡ Hızlı Oluştur",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+
+                // Orta İçerik Alanı (weight(1f) ile kalan yüksekliği alır, taşmaz)
+                if (showQuickCreateMode) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Sahada gördüğünüz forma numaralarını boşluk veya virgülle yazın. İsim boş bırakılırsa maçtan çıkarken de sorulur.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = quickTeamName,
+                                onValueChange = {
+                                    quickTeamName = it
+                                    existingPlayerCountForQuick = 0
+                                },
+                                label = { Text("Takım Adı (Opsiyonel)") },
+                                placeholder = { Text("Boşsa '$defaultQuickName'") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.42f)
+                            )
+                            OutlinedTextField(
+                                value = quickNumbersText,
+                                onValueChange = { quickNumbersText = it },
+                                label = {
+                                    Text(
+                                        if (existingPlayerCountForQuick > 0)
+                                            "Eksik Forma No ($neededMore+ no) *"
+                                        else
+                                            "Forma Numaraları (En az 6) *"
+                                    )
+                                },
+                                placeholder = { Text("Örn: 4 7 10 12 15 18 2") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.58f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (parsedNumbers.isEmpty())
+                                    if (existingPlayerCountForQuick > 0)
+                                        "Mevcut $existingPlayerCountForQuick oyuncu — en az $neededMore numara daha ekleyin"
+                                    else
+                                        "Algılanan numara yok (en az 6 numara girin)"
+                                else
+                                    "Algılanan (${parsedNumbers.size} yeni, toplam $totalAfterAdd): ${parsedNumbers.joinToString(", ") { "#$it" }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (totalAfterAdd >= 6 && parsedNumbers.isNotEmpty())
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { onCreateQuickTeam(quickTeamName, quickNumbersText) },
+                                enabled = totalAfterAdd >= 6 && parsedNumbers.isNotEmpty()
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.primaryContainer,
-                                            RoundedCornerShape(8.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("🏐", fontSize = 20.sp)
-                                }
-                                Spacer(Modifier.width(12.dp))
                                 Text(
-                                    text = team.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    if (existingPlayerCountForQuick > 0) "Ekle ve Başla ($totalAfterAdd)"
+                                    else "Oluştur ve Başla (${parsedNumbers.size})"
                                 )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        items(teams, key = { it.team.id }) { teamWithStats ->
+                            val team = teamWithStats.team
+                            val hasEnough = teamWithStats.playerCount >= 6
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (hasEnough) {
+                                            onTeamSelected(team.id)
+                                        } else {
+                                            quickTeamName = team.name
+                                            existingPlayerCountForQuick = teamWithStats.playerCount
+                                            quickNumbersText = ""
+                                            showQuickCreateMode = true
+                                        }
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = if (!hasEnough) CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                                ) else CardDefaults.cardColors()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .background(
+                                                if (hasEnough) MaterialTheme.colorScheme.primaryContainer
+                                                else MaterialTheme.colorScheme.errorContainer,
+                                                RoundedCornerShape(8.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("🏐", fontSize = 18.sp)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = team.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (hasEnough)
+                                                "${teamWithStats.playerCount} oyuncu"
+                                            else
+                                                "${teamWithStats.playerCount}/6 oyuncu • Dokunup eksik numara ekleyin",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (hasEnough) MaterialTheme.colorScheme.onSurfaceVariant
+                                            else MaterialTheme.colorScheme.error,
+                                            fontWeight = if (hasEnough) FontWeight.Normal else FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (!hasEnough) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.errorContainer
+                                        ) {
+                                            Text(
+                                                text = "⚡ Oyuncu Ekle",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
         }
-    )
+    }
 }
 
 // ─── Takım Oluşturma Dialog ───

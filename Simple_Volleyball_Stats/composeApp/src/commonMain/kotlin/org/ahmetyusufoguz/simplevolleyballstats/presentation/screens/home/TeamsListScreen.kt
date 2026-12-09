@@ -30,9 +30,39 @@ fun TeamsListScreen(
     onBackClick: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
+    var teamPendingDelete by remember { mutableStateOf<TeamWithStats?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.handleIntent(HomeIntent.LoadTeams)
+    }
+
+    val pendingTeam = teamPendingDelete
+    if (pendingTeam != null) {
+        AlertDialog(
+            onDismissRequest = { teamPendingDelete = null },
+            title = { Text("Takımı Sil", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "'${pendingTeam.team.name}' takımı (${pendingTeam.playerCount} oyuncu, ${pendingTeam.matchCount} maç) kalıcı olarak silinecek. Emin misiniz?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.handleIntent(HomeIntent.DeleteTeam(pendingTeam.team.id))
+                        teamPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Sil")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { teamPendingDelete = null }) {
+                    Text("İptal")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -149,9 +179,7 @@ fun TeamsListScreen(
 
                                     IconButton(
                                         onClick = {
-                                            viewModel.handleIntent(
-                                                HomeIntent.DeleteTeam(teamWithStats.team.id)
-                                            )
+                                            teamPendingDelete = teamWithStats
                                         }
                                     ) {
                                         Icon(

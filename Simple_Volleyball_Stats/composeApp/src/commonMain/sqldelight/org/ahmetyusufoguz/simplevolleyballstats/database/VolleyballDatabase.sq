@@ -15,6 +15,9 @@ insertTeam:
 INSERT INTO Team(id, name, createdAt)
 VALUES (?, ?, ?);
 
+updateTeamName:
+UPDATE Team SET name = ? WHERE id = ?;
+
 deleteTeam:
 DELETE FROM Team WHERE id = ?;
 
@@ -122,7 +125,7 @@ selectSetsByMatch:
 SELECT * FROM SetResult WHERE matchId = ? ORDER BY setNumber;
 
 insertSetResult:
-INSERT INTO SetResult(id, matchId, setNumber, homeScore, awayScore)
+INSERT OR REPLACE INTO SetResult(id, matchId, setNumber, homeScore, awayScore)
 VALUES (?, ?, ?, ?, ?);
 
 deleteSetsByMatch:
@@ -153,6 +156,9 @@ SELECT * FROM Action WHERE matchId = ? AND setNumber = ? ORDER BY timestamp;
 
 selectActionsByPlayer:
 SELECT * FROM Action WHERE playerId = ? ORDER BY timestamp DESC;
+
+selectActionsByTeam:
+SELECT * FROM Action WHERE teamId = ? ORDER BY timestamp;
 
 insertAction:
 INSERT INTO Action(id, matchId, playerId, teamId, setNumber, homeScore, awayScore, courtPosition, actionType, result, timestamp, notes)

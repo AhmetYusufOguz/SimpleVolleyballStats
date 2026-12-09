@@ -69,6 +69,14 @@ data class MatchState(
     // Genel sayı dialog
     val showGeneralPointDialog: Boolean = false,
 
+    // Maç anında oyuncu ekleme & kadro/rol düzenleme & saha içi yer değiştirme
+    val showAddPlayerDialog: Boolean = false,
+    val showRosterEditDialog: Boolean = false,
+    val isPositionEditMode: Boolean = false,
+    val positionEditFirstSelection: CourtPosition? = null,
+    /** Sahadaki boş bir pozisyona (+) tıklandığında oyuncu yerleştirme penceresi için hedef pozisyon */
+    val emptySlotPositionToAssign: CourtPosition? = null,
+
 
     /**
      * Slave VM için: master VM (homeVM) maç ID'si.
@@ -76,8 +84,21 @@ data class MatchState(
      */
     val masterMatchId: String? = null,
 
+    /** Akıllı otomatik seçim ayarı (Ayarlar'dan kontrol edilir) */
+    val smartSelectionEnabled: Boolean = true,
+
+    /** Maç kuralı: toplam maksimum set sayısı (3 veya 5) ve normal set hedef sayısı (25, 21 veya 15) */
+    val maxSets: Int = 5,
+    val setTargetScore: Int = 25,
+
     val error: String? = null
-)
+) {
+    /** Sahada fiilen bir libero (veya aktif libero kaydı) bulunuyor mu? */
+    val isLiberoActuallyOnCourt: Boolean
+        get() = courtPositions.values.any { p ->
+            p.position == PlayerPosition.LIBERO || (libero != null && p.id == libero.id)
+        }
+}
 
 
 sealed interface MatchIntent {
@@ -88,6 +109,8 @@ sealed interface MatchIntent {
     object EndSet : MatchIntent
     object EndMatch : MatchIntent
     data class SetOpponentName(val name: String) : MatchIntent
+    data class SetHomeTeamName(val name: String) : MatchIntent
+    data class BulkAddNumbers(val numbersInput: String) : MatchIntent
     data class SetInitialServe(val homeServes: Boolean) : MatchIntent
     object ShowEditOpponentDialog : MatchIntent
     object HideEditOpponentDialog : MatchIntent
@@ -99,6 +122,8 @@ sealed interface MatchIntent {
     // Skor
     object AddHomePoint : MatchIntent
     object AddAwayPoint : MatchIntent
+    object SubtractHomePoint : MatchIntent
+    object SubtractAwayPoint : MatchIntent
 
     // Oyuncu seçimi
     data class SelectPlayer(val position: CourtPosition) : MatchIntent
@@ -117,10 +142,41 @@ sealed interface MatchIntent {
     object Rotate : MatchIntent
     object ShowSubstitutionDialog : MatchIntent
     object HideSubstitutionDialog : MatchIntent
-    data class SubstitutePlayer(val outPlayer: Player, val inPlayer: Player) : MatchIntent
+    data class SubstitutePlayer(
+        val outPlayer: Player,
+        val inPlayer: Player,
+        val updateInPlayerPosition: Boolean = false
+    ) : MatchIntent
 
     // Libero
     object ToggleLibero : MatchIntent
+    data class SwitchToLibero(val libero: Player) : MatchIntent
+    object RemoveLiberoFromCourt : MatchIntent
+
+    // Boş pozisyona oyuncu yerleştirme
+    data class AssignPlayerToEmptySlot(val position: CourtPosition, val player: Player) : MatchIntent
+    data class QuickAddAndAssignToSlot(val position: CourtPosition, val number: Int) : MatchIntent
+    object DismissEmptySlotPicker : MatchIntent
+
+    // Maç anında oyuncu ekleme & pozisyon/rol/not düzenleme
+    object ShowAddPlayerDialog : MatchIntent
+    object HideAddPlayerDialog : MatchIntent
+    data class AddPlayerDuringMatch(
+        val number: Int,
+        val name: String,
+        val position: PlayerPosition?,
+        val notes: String? = null
+    ) : MatchIntent
+    object ShowRosterEditDialog : MatchIntent
+    object HideRosterEditDialog : MatchIntent
+    data class UpdatePlayerInfo(
+        val player: Player,
+        val newName: String,
+        val newPosition: PlayerPosition?,
+        val newNotes: String? = player.notes
+    ) : MatchIntent
+    object TogglePositionEditMode : MatchIntent
+    data class SwapCourtPositions(val posA: CourtPosition, val posB: CourtPosition) : MatchIntent
 
     // Geri alma
     object UndoLastAction : MatchIntent
@@ -129,11 +185,15 @@ sealed interface MatchIntent {
     object ShowExitConfirm : MatchIntent
     object HideExitConfirm : MatchIntent
     object ConfirmExit : MatchIntent
+    object SaveAndPauseExit : MatchIntent
+    object DiscardAndExit : MatchIntent
+    data class SaveDualAwayLineup(val awayLineupNotes: String) : MatchIntent
 
-    // Genel sayı
+    // Genel sayı & Servis el değiştirme
     object ShowGeneralPointDialog : MatchIntent
     object HideGeneralPointDialog : MatchIntent
-    data class RecordGeneralPoint(val reason: GeneralPointReason) : MatchIntent
+    data class RecordGeneralPoint(val reason: GeneralPointReason, val player: Player? = null) : MatchIntent
+    object SwapServe : MatchIntent
 
     // Set/Maç bitti dialog
     object DismissMatchEndDialog : MatchIntent
@@ -170,4 +230,13 @@ sealed interface MatchIntent {
      * Slave kendi maçını oluşturmaz; tüm aksiyonlar bu ID altında kaydedilir.
      */
     data class SetMasterMatchId(val matchId: String) : MatchIntent
+    data class SetSmartSelectionEnabled(val enabled: Boolean) : MatchIntent
+    data class SetMatchRules(val maxSets: Int, val setTargetScore: Int) : MatchIntent
+    /** Çift takım modunda puan/rotasyon değiştirmeden karşı takıma tamamlayıcı aksiyon yazar (örn. Ace → Manşet Hatası, Bloklandı → Rakip Blok) */
+    data class RecordComplementaryAction(
+        val player: Player,
+        val position: CourtPosition,
+        val actionType: ActionType,
+        val result: ActionResult
+    ) : MatchIntent
 }

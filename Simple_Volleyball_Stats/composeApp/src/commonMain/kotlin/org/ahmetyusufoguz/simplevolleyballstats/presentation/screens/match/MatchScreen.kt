@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +42,11 @@ import androidx.activity.compose.BackHandler
 import org.ahmetyusufoguz.simplevolleyballstats.domain.model.*
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.MatchRepository
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.PlayerRepository
+import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.SettingsRepository
 import org.ahmetyusufoguz.simplevolleyballstats.domain.repository.TeamRepository
+import org.ahmetyusufoguz.simplevolleyballstats.presentation.screens.match.components.InMatchAddPlayerDialog
+import org.ahmetyusufoguz.simplevolleyballstats.presentation.screens.match.components.InMatchRosterEditDialog
+import org.ahmetyusufoguz.simplevolleyballstats.presentation.screens.match.components.QuickPlayerNoteDialog
 import org.koin.compose.koinInject
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -53,26 +60,40 @@ fun MatchScreen(
     val teamRepository: TeamRepository = koinInject()
     val playerRepository: PlayerRepository = koinInject()
     val matchRepository: MatchRepository = koinInject()
+    val settingsRepository: SettingsRepository = koinInject()
 
-    val viewModel: MatchViewModel = viewModel(key = teamId) {
+    val viewModel: MatchViewModel = viewModel(key = "${teamId}_${matchId ?: "new"}") {
         MatchViewModel(teamId, matchId, teamRepository, playerRepository, matchRepository, false)
     }
 
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val smartSelectionEnabled by settingsRepository.getSmartSelection().collectAsState(initial = true)
+    val maxSets by settingsRepository.getMaxSets().collectAsState(initial = 5)
+    val setTargetScore by settingsRepository.getSetTargetScore().collectAsState(initial = 25)
+
+    LaunchedEffect(smartSelectionEnabled) {
+        viewModel.handleIntent(MatchIntent.SetSmartSelectionEnabled(smartSelectionEnabled))
+    }
+
+    LaunchedEffect(maxSets, setTargetScore) {
+        viewModel.handleIntent(MatchIntent.SetMatchRules(maxSets, setTargetScore))
+    }
 
     val coroutineScope = rememberCoroutineScope()
 
+    // Çıkış yalnızca bir kez tetiklenmeli (çift popBackStack → boş yığın → beyaz ekran)
+    var hasExited by remember { mutableStateOf(false) }
+
     val handleExit = {
-        coroutineScope.launch(Dispatchers.IO) {
-            withContext(Dispatchers.Main) {
-                onBackClick()
-            }
+        if (!hasExited) {
+            hasExited = true
+            onBackClick()
         }
     }
 
-    // Android'in fiziksel geri tuşunu ele alıyoruz
+    // Android'in fiziksel geri tuşunu ele alıyoruz — doğrudan çıkmak yerine onay penceresi açılır
     BackHandler(enabled = true) {
-        handleExit()
+        viewModel.handleIntent(MatchIntent.ShowExitConfirm)
     }
 
     // shouldExit kontrolü - state'den sonra olmalı
@@ -82,12 +103,8 @@ fun MatchScreen(
         }
     }
 
-    var showOpponentDialog by remember { mutableStateOf(false) }
+    var showOpponentDialog by remember(matchId) { mutableStateOf(matchId == null) }
     var opponentName by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        showOpponentDialog = true
-    }
 
     if (state.isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -140,8 +157,12 @@ fun MatchScreen(
     // Başlangıç dizilişi dialog
     if (state.showStartingLineupDialog && !showOpponentDialog && !state.showServeChoiceDialog) {
         StartingLineupDialog(
+            teamName = state.homeTeam?.name ?: "Takım",
             players = state.players,
             homeServing = state.homeServing,
+            onBulkAddNumbers = { nums ->
+                viewModel.handleIntent(MatchIntent.BulkAddNumbers(nums))
+            },
             onConfirm = { positions, libero ->
                 viewModel.handleIntent(MatchIntent.SetStartingLineup(positions, libero))
             },
@@ -174,10 +195,14 @@ fun MatchScreen(
         GeneralPointDialog(
             ballState = state.ballState,
             isReasonEnabled = { viewModel.isGeneralPointReasonEnabled(it) },
-            onReasonSelected = { reason ->
-                viewModel.handleIntent(MatchIntent.RecordGeneralPoint(reason))
+            onReasonSelected = { reason, player ->
+                viewModel.handleIntent(MatchIntent.RecordGeneralPoint(reason, player))
             },
-            onDismiss = { viewModel.handleIntent(MatchIntent.HideGeneralPointDialog) }
+            onDismiss = { viewModel.handleIntent(MatchIntent.HideGeneralPointDialog) },
+            courtPositions = state.courtPositions,
+            allPlayers = state.players,
+            teamName = state.homeTeam?.name ?: "Biz",
+            opponentName = state.opponentName
         )
     }
 
@@ -208,25 +233,12 @@ fun MatchScreen(
                     .fillMaxSize()
                     .padding(8.dp)
             ) {
-                // Sol: Saha görünümü
+                // Sol: Saha görünümü + alt kontroller (tam yükseklik)
                 Column(
                     modifier = Modifier
-                        .weight(0.6f)
+                        .weight(0.54f)
                         .fillMaxHeight()
                 ) {
-                    // Skor
-                    ScoreBoard(
-                        homeScore = state.homeScore,
-                        awayScore = state.awayScore,
-                        homeServing = state.homeServing,
-                        homeName = state.homeTeam?.name ?: "BİZ",
-                        awayName = state.opponentName,
-                        onHomeScoreClick = { viewModel.handleIntent(MatchIntent.AddHomePoint) },
-                        onAwayScoreClick = { viewModel.handleIntent(MatchIntent.AddAwayPoint) }
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
                     // Voleybol Sahası
                     VolleyballCourt(
                         courtPositions = state.courtPositions,
@@ -234,40 +246,79 @@ fun MatchScreen(
                         onPositionClick = { position ->
                             viewModel.handleIntent(MatchIntent.SelectPlayer(position))
                         },
+                        isPositionEditMode = state.isPositionEditMode,
+                        positionEditFirstSelection = state.positionEditFirstSelection,
                         modifier = Modifier.weight(1f)
                     )
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
 
                     // Alt kontroller
+                    val teamLiberos = remember(state.players, state.libero) {
+                        (state.players.filter { it.position == PlayerPosition.LIBERO } + listOfNotNull(state.libero))
+                            .distinctBy { it.id }
+                            .sortedBy { it.number }
+                    }
                     BottomControls(
                         lastAction = state.lastAction,
-                        libero = state.libero,
-                        liberoOnCourt = state.liberoOnCourt,
+                        liberos = teamLiberos,
+                        courtPositions = state.courtPositions,
+                        liberoOnCourt = state.isLiberoActuallyOnCourt,
+                        liberoReplacedPlayer = state.liberoReplacedPlayer,
+                        isPositionEditMode = state.isPositionEditMode,
                         onRotateClick = { viewModel.handleIntent(MatchIntent.Rotate) },
+                        onSwapServeClick = { viewModel.handleIntent(MatchIntent.SwapServe) },
                         onUndoClick = { viewModel.handleIntent(MatchIntent.UndoLastAction) },
                         onSubClick = { viewModel.handleIntent(MatchIntent.ShowSubstitutionDialog) },
                         onLiberoClick = { viewModel.handleIntent(MatchIntent.ToggleLibero) },
+                        onSwitchToLibero = { lib -> viewModel.handleIntent(MatchIntent.SwitchToLibero(lib)) },
+                        onRemoveLibero = { viewModel.handleIntent(MatchIntent.RemoveLiberoFromCourt) },
                         onRallyLogClick = { viewModel.handleIntent(MatchIntent.ShowRallyLog) },
-                        onGeneralPointClick = { viewModel.handleIntent(MatchIntent.ShowGeneralPointDialog) }
+                        onGeneralPointClick = { viewModel.handleIntent(MatchIntent.ShowGeneralPointDialog) },
+                        onAddPlayerClick = { viewModel.handleIntent(MatchIntent.ShowAddPlayerDialog) },
+                        onRosterEditClick = { viewModel.handleIntent(MatchIntent.ShowRosterEditDialog) },
+                        onTogglePositionEditClick = { viewModel.handleIntent(MatchIntent.TogglePositionEditMode) }
                     )
                 }
 
                 Spacer(Modifier.width(8.dp))
 
-                // Sağ: Aksiyon butonları
-                ActionPanel(
-                    selectedPlayer = state.selectedPlayer,
-                    ballState = state.ballState,
-                    isActionEnabled = { viewModel.isActionEnabledForSelected(it) },
-                    onActionClick = { actionType ->
-                        viewModel.handleIntent(MatchIntent.StartAction(actionType))
-                    },
-                    onClearSelection = { viewModel.handleIntent(MatchIntent.ClearSelection) },
+                // Sağ: Skorboard üstte + 3x2 Aksiyon butonları altta (çift takım ekranıyla standart)
+                Column(
                     modifier = Modifier
-                        .weight(0.4f)
-                        .fillMaxHeight()
-                )
+                        .weight(0.46f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ScoreBoard(
+                        homeScore = state.homeScore,
+                        awayScore = state.awayScore,
+                        homeServing = state.homeServing,
+                        homeName = state.homeTeam?.name ?: "BİZ",
+                        awayName = state.opponentName,
+                        onHomeScoreClick = { viewModel.handleIntent(MatchIntent.AddHomePoint) },
+                        onAwayScoreClick = { viewModel.handleIntent(MatchIntent.AddAwayPoint) },
+                        onHomeScoreMinusClick = { viewModel.handleIntent(MatchIntent.SubtractHomePoint) },
+                        onAwayScoreMinusClick = { viewModel.handleIntent(MatchIntent.SubtractAwayPoint) }
+                    )
+
+                    ActionPanel(
+                        selectedPlayer = state.selectedPlayer,
+                        ballState = state.ballState,
+                        isActionEnabled = { viewModel.isActionEnabledForSelected(it) },
+                        onActionClick = { actionType ->
+                            viewModel.handleIntent(MatchIntent.StartAction(actionType))
+                        },
+                        onClearSelection = { viewModel.handleIntent(MatchIntent.ClearSelection) },
+                        onUpdatePlayerNote = { player, newName, newNotes ->
+                            viewModel.handleIntent(MatchIntent.UpdatePlayerInfo(player, newName, player.position, newNotes))
+                        },
+                        columns = 3,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -288,10 +339,22 @@ fun MatchScreen(
     if (state.showMatchEndDialog) {
         val isMatchOver = state.isMatchFinished
         val homeWon = state.setsWon.first > state.setsWon.second
-        val winnerName = if (homeWon) (state.homeTeam?.name ?: "Ev Sahibi") else state.opponentName
+        var endHomeName by remember(state.homeTeam?.name) { mutableStateOf(state.homeTeam?.name ?: "") }
+        var endAwayName by remember(state.opponentName) { mutableStateOf(state.opponentName) }
+        val winnerName = if (homeWon) endHomeName.ifBlank { "Ev Sahibi" } else endAwayName.ifBlank { "Rakip" }
+
+        val applyEndTeamNames = {
+            if (endHomeName.isNotBlank() && endHomeName.trim() != state.homeTeam?.name) {
+                viewModel.handleIntent(MatchIntent.SetHomeTeamName(endHomeName.trim()))
+            }
+            if (endAwayName.isNotBlank() && endAwayName.trim() != state.opponentName) {
+                viewModel.handleIntent(MatchIntent.SetOpponentName(endAwayName.trim()))
+            }
+        }
         
         AlertDialog(
-            onDismissRequest = { 
+            onDismissRequest = {
+                applyEndTeamNames()
                 viewModel.handleIntent(MatchIntent.DismissMatchEndDialog)
             },
             icon = {
@@ -307,14 +370,13 @@ fun MatchScreen(
                 )
             },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isMatchOver) {
                         Text(
                             text = "$winnerName kazandı!",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Set: ${state.setsWon.first}-${state.setsWon.second}",
                             style = MaterialTheme.typography.bodyMedium
@@ -325,6 +387,28 @@ fun MatchScreen(
                                 text = "  Set ${index + 1}: $home-$away",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Takım isimlerini kaydetmeden önce düzenleyebilirsiniz:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = endHomeName,
+                                onValueChange = { endHomeName = it },
+                                label = { Text("Takımımız") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = endAwayName,
+                                onValueChange = { endAwayName = it },
+                                label = { Text("Rakip Takım") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     } else {
@@ -350,11 +434,12 @@ fun MatchScreen(
                 if (isMatchOver) {
                     Button(
                         onClick = {
+                            applyEndTeamNames()
                             viewModel.handleIntent(MatchIntent.DismissMatchEndDialog)
                             handleExit()
                         }
                     ) {
-                        Text("📊 Rapor Görüntüle")
+                        Text("Kaydet ve Bitir")
                     }
                 } else {
                     Button(
@@ -370,6 +455,7 @@ fun MatchScreen(
                 if (isMatchOver) {
                     TextButton(
                         onClick = {
+                            applyEndTeamNames()
                             viewModel.handleIntent(MatchIntent.DismissMatchEndDialog)
                             handleExit()
                         }
@@ -383,18 +469,81 @@ fun MatchScreen(
 
     // Çıkış onay dialog
     if (state.showExitConfirmDialog) {
+        var editedHomeName by remember(state.homeTeam?.name) { mutableStateOf(state.homeTeam?.name ?: "") }
+        var editedAwayName by remember(state.opponentName) { mutableStateOf(state.opponentName) }
+
+        val applyNamesIfChanged = {
+            if (editedHomeName.isNotBlank() && editedHomeName.trim() != state.homeTeam?.name) {
+                viewModel.handleIntent(MatchIntent.SetHomeTeamName(editedHomeName.trim()))
+            }
+            if (editedAwayName.isNotBlank() && editedAwayName.trim() != state.opponentName) {
+                viewModel.handleIntent(MatchIntent.SetOpponentName(editedAwayName.trim()))
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { viewModel.handleIntent(MatchIntent.HideExitConfirm) },
-            title = { Text("Maçtan Çık") },
-            text = { Text("Maçtan çıkmak istediğinize emin misiniz? Maç kaydedilecek ve tamamlanmış olarak işaretlenecektir.") },
+            title = { Text("Maçtan Çık", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Kaydetmeden önce takım isimlerini kontrol edebilir veya güncelleyebilirsiniz:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editedHomeName,
+                            onValueChange = { editedHomeName = it },
+                            label = { Text("Takımımız") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editedAwayName,
+                            onValueChange = { editedAwayName = it },
+                            label = { Text("Rakip Takım") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        "• Duraklat ve Çık: Maç ve takım kaydedilir, sonra kaldığınız yerden devam edebilirsiniz.\n" +
+                        "• Maçı Bitir: Maç tamamlanmış sayılır ve raporu oluşturulur.\n" +
+                        "• Kaydetmeden Çık: Bu maç ve girilen tüm istatistikler tamamen silinir.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.handleIntent(MatchIntent.ConfirmExit)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Text("Kaydet ve Çık")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.handleIntent(MatchIntent.DiscardAndExit)
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Kaydetmeden Çık")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            applyNamesIfChanged()
+                            viewModel.handleIntent(MatchIntent.SaveAndPauseExit)
+                        }
+                    ) {
+                        Text("Duraklat ve Çık")
+                    }
+                    Button(
+                        onClick = {
+                            applyNamesIfChanged()
+                            viewModel.handleIntent(MatchIntent.ConfirmExit)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text("Maçı Bitir")
+                    }
                 }
             },
             dismissButton = {
@@ -407,13 +556,68 @@ fun MatchScreen(
 
     // Oyuncu değişikliği dialog
     if (state.showSubstitutionDialog) {
+        val courtIds = state.courtPositions.values.map { it.id }.toSet()
+        val availableBench = state.players.filter { it.id !in courtIds }
         SubstitutionDialog(
-            courtPlayers = state.courtPositions.values.toList(),
-            benchPlayers = state.benchPlayers,
-            onSubstitute = { out, inPlayer ->
-                viewModel.handleIntent(MatchIntent.SubstitutePlayer(out, inPlayer))
+            courtPositions = state.courtPositions,
+            benchPlayers = availableBench,
+            onSubstitute = { out, inPlayer, updatePos ->
+                viewModel.handleIntent(MatchIntent.SubstitutePlayer(out, inPlayer, updatePos))
             },
-            onDismiss = { viewModel.handleIntent(MatchIntent.HideSubstitutionDialog) }
+            onDismiss = { viewModel.handleIntent(MatchIntent.HideSubstitutionDialog) },
+            onAddPlayerClick = {
+                viewModel.handleIntent(MatchIntent.HideSubstitutionDialog)
+                viewModel.handleIntent(MatchIntent.ShowAddPlayerDialog)
+            }
+        )
+    }
+
+    // Boş saha pozisyonuna (+) tıklayarak oyuncu yerleştirme dialog
+    val emptySlotPos = state.emptySlotPositionToAssign
+    if (emptySlotPos != null) {
+        val onCourtIds = state.courtPositions.values.map { it.id }.toSet()
+        val availablePlayers = state.players.filter { it.id !in onCourtIds }.sortedBy { it.number }
+        AssignEmptySlotDialog(
+            position = emptySlotPos,
+            teamName = state.homeTeam?.name ?: "Takım",
+            availablePlayers = availablePlayers,
+            onPlayerSelected = { player ->
+                viewModel.handleIntent(MatchIntent.AssignPlayerToEmptySlot(emptySlotPos, player))
+            },
+            onQuickAddNumber = { number ->
+                viewModel.handleIntent(MatchIntent.QuickAddAndAssignToSlot(emptySlotPos, number))
+            },
+            onDismiss = { viewModel.handleIntent(MatchIntent.DismissEmptySlotPicker) }
+        )
+    }
+
+    // Maç anında oyuncu ekleme dialog
+    if (state.showAddPlayerDialog) {
+        InMatchAddPlayerDialog(
+            teamName = state.homeTeam?.name ?: "Takım",
+            existingNumbers = state.players.map { it.number }.toSet(),
+            errorMessage = state.error,
+            onAddPlayer = { number, name, pos, notes ->
+                viewModel.handleIntent(MatchIntent.AddPlayerDuringMatch(number, name, pos, notes))
+            },
+            onDismiss = { viewModel.handleIntent(MatchIntent.HideAddPlayerDialog) }
+        )
+    }
+
+    // Maç anında kadro ve rol düzenleme dialog
+    if (state.showRosterEditDialog) {
+        InMatchRosterEditDialog(
+            teamName = state.homeTeam?.name ?: "Takım",
+            players = state.players,
+            courtPositions = state.courtPositions,
+            onUpdatePlayer = { player, newName, newPos, newNotes ->
+                viewModel.handleIntent(MatchIntent.UpdatePlayerInfo(player, newName, newPos, newNotes))
+            },
+            onOpenAddPlayer = {
+                viewModel.handleIntent(MatchIntent.HideRosterEditDialog)
+                viewModel.handleIntent(MatchIntent.ShowAddPlayerDialog)
+            },
+            onDismiss = { viewModel.handleIntent(MatchIntent.HideRosterEditDialog) }
         )
     }
 
@@ -580,20 +784,38 @@ internal fun ScoreBoard(
     homeName: String,
     awayName: String,
     onHomeScoreClick: () -> Unit,
-    onAwayScoreClick: () -> Unit
+    onAwayScoreClick: () -> Unit,
+    onHomeScoreMinusClick: () -> Unit = {},
+    onAwayScoreMinusClick: () -> Unit = {}
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Surface(
+            onClick = onHomeScoreMinusClick,
+            enabled = homeScore > 0,
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = if (homeScore > 0) 0.14f else 0.05f),
+            modifier = Modifier.size(width = 28.dp, height = 40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "−",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (homeScore > 0) 1f else 0.35f)
+                )
+            }
+        }
+
         ScoreButton(
             score = homeScore,
             label = homeName,
             onClick = onHomeScoreClick,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
         )
 
         // Ortada servis göstergesi - top tire'nin yanında
@@ -601,27 +823,21 @@ internal fun ScoreBoard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            // Sol top (biz servis atıyorsak görünür)
             Text(
                 text = "🏐",
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 modifier = Modifier.alpha(if (homeServing) 1f else 0f)
             )
-
-            Spacer(Modifier.width(4.dp))
-
+            Spacer(Modifier.width(2.dp))
             Text(
                 text = "-",
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-
-            Spacer(Modifier.width(4.dp))
-
-            // Sağ top (rakip servis atıyorsa görünür)
+            Spacer(Modifier.width(2.dp))
             Text(
                 text = "🏐",
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 modifier = Modifier.alpha(if (!homeServing) 1f else 0f)
             )
         }
@@ -630,8 +846,26 @@ internal fun ScoreBoard(
             score = awayScore,
             label = awayName,
             onClick = onAwayScoreClick,
-            color = MaterialTheme.colorScheme.error
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f)
         )
+
+        Surface(
+            onClick = onAwayScoreMinusClick,
+            enabled = awayScore > 0,
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.error.copy(alpha = if (awayScore > 0) 0.14f else 0.05f),
+            modifier = Modifier.size(width = 28.dp, height = 40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "−",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.error.copy(alpha = if (awayScore > 0) 1f else 0.35f)
+                )
+            }
+        }
     }
 }
 
@@ -640,27 +874,27 @@ internal fun ScoreButton(
     score: Int,
     label: String,
     onClick: () -> Unit,
-    color: Color
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .background(color.copy(alpha = 0.1f))
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = color,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 80.dp)
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = "$score",
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = color
         )
@@ -672,21 +906,47 @@ internal fun VolleyballCourt(
     courtPositions: Map<CourtPosition, Player>,
     selectedPosition: CourtPosition?,
     onPositionClick: (CourtPosition) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPositionEditMode: Boolean = false,
+    positionEditFirstSelection: CourtPosition? = null
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF2E7D32))
+            .background(if (isPositionEditMode) Color(0xFF1B5E20) else Color(0xFF2E7D32))
+            .then(
+                if (isPositionEditMode) Modifier.border(2.dp, Color(0xFFFFD54F), RoundedCornerShape(12.dp))
+                else Modifier
+            )
             .padding(8.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // File - EN ÜSTTE
-            FileIndicator()
+            // File - EN ÜSTTE (yer değiştirme modunda ipucu yazısı)
+            if (isPositionEditMode) {
+                Surface(
+                    color = Color(0xFFFFD54F),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (positionEditFirstSelection == null)
+                            "⇄ Yer Değiştir: 1. oyuncuya dokunun"
+                        else
+                            "⇄ Yer Değiştir: 2. oyuncuya dokunun",
+                        color = Color(0xFF1B5E20),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 2.dp, horizontal = 4.dp)
+                    )
+                }
+            } else {
+                FileIndicator()
+            }
 
             // Ön sıra (4, 3, 2)
             Row(
@@ -703,7 +963,8 @@ internal fun VolleyballCourt(
                 ).forEach { position ->
                     PlayerSlot(
                         player = courtPositions[position],
-                        isSelected = selectedPosition == position,
+                        isSelected = selectedPosition == position || positionEditFirstSelection == position,
+                        isEditTarget = isPositionEditMode,
                         onClick = { onPositionClick(position) },
                         modifier = Modifier.weight(1f)
                     )
@@ -725,7 +986,8 @@ internal fun VolleyballCourt(
                 ).forEach { position ->
                     PlayerSlot(
                         player = courtPositions[position],
-                        isSelected = selectedPosition == position,
+                        isSelected = selectedPosition == position || positionEditFirstSelection == position,
+                        isEditTarget = isPositionEditMode,
                         onClick = { onPositionClick(position) },
                         modifier = Modifier.weight(1f)
                     )
@@ -757,18 +1019,43 @@ internal fun FileIndicator() {
     }
 }
 
+/** Pozisyona göre düşük doygunluklu (pastel) oyuncu kutusu arka plan rengi */
+internal fun PlayerPosition?.courtTileBackground(
+    defaultColor: Color = Color.White.copy(alpha = 0.95f)
+): Color = when (this) {
+    PlayerPosition.SETTER -> Color(0xFFDAEBFD)          // Pastel mavi (P)
+    PlayerPosition.OPPOSITE -> Color(0xFFFADCE4)        // Pastel gül/kırmızı (PÇ)
+    PlayerPosition.OUTSIDE_HITTER -> Color(0xFFD8F3DC)  // Pastel adaçayı yeşili (KS)
+    PlayerPosition.MIDDLE_BLOCKER -> Color(0xFFEAE0FA)  // Pastel lavanta/mor (OO)
+    PlayerPosition.LIBERO -> Color(0xFFFFECB3)          // Yumuşak altın sarısı (L)
+    null -> defaultColor
+}
+
+/** Pozisyon rozeti ve numara dairesi için uyumlu koyu vurgu rengi */
+internal fun PlayerPosition?.courtTileAccent(
+    defaultColor: Color = Color(0xFF455A64)
+): Color = when (this) {
+    PlayerPosition.SETTER -> Color(0xFF1565C0)
+    PlayerPosition.OPPOSITE -> Color(0xFFC62828)
+    PlayerPosition.OUTSIDE_HITTER -> Color(0xFF2E7D32)
+    PlayerPosition.MIDDLE_BLOCKER -> Color(0xFF6A1B9A)
+    PlayerPosition.LIBERO -> Color(0xFFB8860B)
+    null -> defaultColor
+}
+
 @Composable
 internal fun PlayerSlot(
     player: Player?,
     isSelected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isEditTarget: Boolean = false
 ) {
-    val isLibero = player?.position == PlayerPosition.LIBERO
-    val backgroundColor = when {
-        isSelected -> Color.Yellow.copy(alpha = 0.9f)
-        isLibero -> Color(0xFFFFD700)
-        else -> Color.White.copy(alpha = 0.95f)
+    val positionAccent = player?.position.courtTileAccent(MaterialTheme.colorScheme.primary)
+    val backgroundColor = if (isSelected) {
+        Color.Yellow.copy(alpha = 0.9f)
+    } else {
+        player?.position.courtTileBackground()
     }
 
     Box(
@@ -780,52 +1067,70 @@ internal fun PlayerSlot(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .then(
-                    if (isSelected) Modifier.border(2.dp, Color.Yellow, RoundedCornerShape(8.dp))
-                    else Modifier
+                    when {
+                        isSelected -> Modifier.border(2.dp, Color.Yellow, RoundedCornerShape(8.dp))
+                        isEditTarget -> Modifier.border(1.5.dp, Color(0xFFFFD54F), RoundedCornerShape(8.dp))
+                        player?.position != null -> Modifier.border(1.dp, positionAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        else -> Modifier
+                    }
                 )
                 .clickable(onClick = onClick)
                 .background(backgroundColor)
                 .padding(6.dp)
                 .widthIn(min = 50.dp, max = 70.dp)
         ) {
-            // Oyuncu numarası
+            // Oyuncu numarası (boşsa + simgesi)
             Box(
                 modifier = Modifier
                     .size(32.dp)
                     .background(
-                        if (isLibero) Color(0xFFB8860B) else MaterialTheme.colorScheme.primary,
+                        when {
+                            player == null -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
+                            else -> positionAccent
+                        },
                         CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "${player?.number ?: "?"}",
+                    text = player?.number?.toString() ?: "+",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = if (player == null) 18.sp else 14.sp
                 )
             }
 
             Spacer(Modifier.height(2.dp))
 
-            // Oyuncu adı
-            Text(
-                text = player?.name?.split(" ")?.firstOrNull() ?: "Boş",
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
-            // Pozisyon kısaltması
-            if (player?.position != null) {
+            // Oyuncu adı (boşsa "Seç")
+            val firstName = player?.name?.trim()?.split(" ")?.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (player == null) {
                 Text(
-                    text = player.position.shortName,
-                    fontSize = 8.sp,
-                    color = if (isLibero) Color(0xFF8B4513) else Color.Gray
+                    text = "Seç",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 10.sp
+                )
+            } else if (firstName != null) {
+                Text(
+                    text = firstName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF1F1F1F),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
+
+            // Pozisyon kısaltması
+            Text(
+                text = player?.position?.shortName ?: "?",
+                fontSize = 8.sp,
+                fontWeight = if (player?.position != null) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (player?.position != null) positionAccent else Color.Gray
+            )
         }
     }
 }
@@ -837,8 +1142,24 @@ internal fun ActionPanel(
     isActionEnabled: (ActionType) -> Boolean,
     onActionClick: (ActionType) -> Unit,
     onClearSelection: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    columns: Int = 2,
+    onUpdatePlayerNote: ((Player, String, String?) -> Unit)? = null
 ) {
+    var showNoteDialogFor by remember { mutableStateOf<Player?>(null) }
+
+    if (showNoteDialogFor != null && onUpdatePlayerNote != null) {
+        val target = showNoteDialogFor!!
+        QuickPlayerNoteDialog(
+            player = target,
+            onSave = { newName, newNotes ->
+                onUpdatePlayerNote(target, newName, newNotes)
+                showNoteDialogFor = null
+            },
+            onDismiss = { showNoteDialogFor = null }
+        )
+    }
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp)
@@ -856,33 +1177,73 @@ internal fun ActionPanel(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = "#${selectedPlayer.number}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = selectedPlayer.name,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.sp
-                        )
-                        IconButton(
-                            onClick = onClearSelection,
-                            modifier = Modifier.size(20.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Temizle",
-                                modifier = Modifier.size(14.dp)
+                            Text(
+                                text = "#${selectedPlayer.number}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = selectedPlayer.name.ifBlank { "Oyuncu #${selectedPlayer.number}" },
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 13.sp
+                            )
+                            if (selectedPlayer.position != null) {
+                                Text(
+                                    text = selectedPlayer.position.shortName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                            if (onUpdatePlayerNote != null) {
+                                IconButton(
+                                    onClick = { showNoteDialogFor = selectedPlayer },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.EditNote,
+                                        contentDescription = "Oyuncu Notu Ekle/Düzenle",
+                                        tint = if (!selectedPlayer.notes.isNullOrBlank())
+                                            MaterialTheme.colorScheme.primary
+                                        else
+                                            MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(2.dp))
+                            }
+                            IconButton(
+                                onClick = onClearSelection,
+                                modifier = Modifier.size(20.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Temizle",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        if (!selectedPlayer.notes.isNullOrBlank()) {
+                            Text(
+                                text = "📝 ${selectedPlayer.notes}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -918,20 +1279,40 @@ internal fun ActionPanel(
 
             Spacer(Modifier.height(2.dp))
 
-            // Aksiyon butonları - 2 sütunlu grid
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f)
+            // Aksiyon butonları - kaydırmasız grid: 6 oyuncu aksiyonu (GENERAL_POINT alt bardaki ± butonundadır).
+            // Çift takımda 3×2 (2 satır), tek takımda 2×3 (3 satır) olarak mevcut yüksekliği eşit paylaşır.
+            val playerActionTypes = remember {
+                ActionType.entries.filter { it != ActionType.GENERAL_POINT }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(ActionType.entries) { actionType ->
-                    val enabled = selectedPlayer != null && isActionEnabled(actionType)
-                    ActionButton(
-                        actionType = actionType,
-                        enabled = enabled,
-                        onClick = { onActionClick(actionType) }
-                    )
+                playerActionTypes.chunked(columns).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        rowItems.forEach { actionType ->
+                            val enabled = selectedPlayer != null && isActionEnabled(actionType)
+                            ActionButton(
+                                actionType = actionType,
+                                enabled = enabled,
+                                onClick = { onActionClick(actionType) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                        // Son satır eksikse hizayı korumak için boşluk
+                        repeat(columns - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
@@ -942,14 +1323,16 @@ internal fun ActionPanel(
 internal fun ActionButton(
     actionType: ActionType,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
             .fillMaxWidth()
-            .height(44.dp),
+            .heightIn(min = 36.dp),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -975,15 +1358,27 @@ internal fun ActionButton(
 @Composable
 private fun BottomControls(
     lastAction: Action?,
-    libero: Player?,
+    liberos: List<Player>,
+    courtPositions: Map<CourtPosition, Player>,
     liberoOnCourt: Boolean,
+    liberoReplacedPlayer: Player?,
+    isPositionEditMode: Boolean,
     onRotateClick: () -> Unit,
+    onSwapServeClick: () -> Unit,
     onUndoClick: () -> Unit,
     onSubClick: () -> Unit,
     onLiberoClick: () -> Unit,
+    onSwitchToLibero: (Player) -> Unit,
+    onRemoveLibero: () -> Unit,
     onRallyLogClick: () -> Unit,
-    onGeneralPointClick: () -> Unit
+    onGeneralPointClick: () -> Unit,
+    onAddPlayerClick: () -> Unit,
+    onRosterEditClick: () -> Unit,
+    onTogglePositionEditClick: () -> Unit
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showLiberoMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1002,62 +1397,162 @@ private fun BottomControls(
                 } else {
                     "Henüz aksiyon yok"
                 },
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        // Genel Sayı butonu
+        // Genel Sayı (±) butonu
         FilledTonalIconButton(
             onClick = onGeneralPointClick,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(36.dp),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer
             )
         ) {
-            Text("±", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("±", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
 
-        // Rally Log butonu
+        // Servis El Değiştir (🏐↔)
         FilledTonalIconButton(
-            onClick = onRallyLogClick,
-            modifier = Modifier.size(40.dp)
+            onClick = onSwapServeClick,
+            modifier = Modifier.size(36.dp)
         ) {
-            Icon(
-                Icons.Default.List,
-                contentDescription = "Aksiyon Listesi",
-                modifier = Modifier.size(20.dp)
-            )
+            Text("🏐↔", fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
 
-        // Libero butonu
-        FilledTonalIconButton(
-            onClick = onLiberoClick,
-            modifier = Modifier.size(40.dp),
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = if (liberoOnCourt) Color(0xFFFFD700)
-                else MaterialTheme.colorScheme.surfaceVariant
-            )
-        ) {
-            Text("L", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        // Libero butonu (2+ libero varsa seçim menüsü açar, tek libero varsa direkt değiştirir)
+        Box {
+            FilledTonalIconButton(
+                onClick = {
+                    if (liberos.size >= 2) {
+                        showLiberoMenu = true
+                    } else {
+                        onLiberoClick()
+                    }
+                },
+                modifier = Modifier.size(36.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = if (liberoOnCourt) Color(0xFFFFD700)
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Text("L", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            DropdownMenu(
+                expanded = showLiberoMenu,
+                onDismissRequest = { showLiberoMenu = false }
+            ) {
+                val onCourtIds = courtPositions.values.map { it.id }.toSet()
+                liberos.forEach { lib ->
+                    val isOnCourt = lib.id in onCourtIds
+                    val nm = lib.name.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                    DropdownMenuItem(
+                        enabled = !isOnCourt,
+                        text = {
+                            Text(
+                                if (isOnCourt) "✅ #${lib.number}$nm (Sahada)"
+                                else "🔄 #${lib.number}$nm Sahaya Girsin"
+                            )
+                        },
+                        onClick = {
+                            showLiberoMenu = false
+                            onSwitchToLibero(lib)
+                        }
+                    )
+                }
+                if (liberoOnCourt) {
+                    HorizontalDivider()
+                    val repTag = liberoReplacedPlayer?.let { " (#${it.number} dönsün)" } ?: ""
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "⬅️ Liberoyu Sahadan Çıkar$repTag",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            showLiberoMenu = false
+                            onRemoveLibero()
+                        }
+                    )
+                }
+            }
         }
 
-        FilledTonalIconButton(onClick = onRotateClick, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Default.Refresh, contentDescription = "Rotasyon", modifier = Modifier.size(20.dp))
+        // Rotasyon
+        FilledTonalIconButton(onClick = onRotateClick, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Default.Refresh, contentDescription = "Rotasyon", modifier = Modifier.size(18.dp))
         }
 
+        // Oyuncu değişikliği (saha ↔ yedek)
+        FilledTonalIconButton(onClick = onSubClick, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Default.SwapHoriz, contentDescription = "Değişiklik", modifier = Modifier.size(18.dp))
+        }
+
+        // Geri Al
         FilledTonalIconButton(
             onClick = onUndoClick,
             enabled = lastAction != null,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(36.dp)
         ) {
-            Icon(Icons.Default.Undo, contentDescription = "Geri Al", modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Undo, contentDescription = "Geri Al", modifier = Modifier.size(18.dp))
         }
 
-        FilledTonalIconButton(onClick = onSubClick, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Default.SwapHoriz, contentDescription = "Değişiklik", modifier = Modifier.size(20.dp))
+        // Daha Fazla (⋯) menüsü: Kadro & Roller, Oyuncu Ekle, Saha İçi Yer Değiştir, Aksiyon Listesi
+        Box {
+            FilledTonalIconButton(
+                onClick = { showMoreMenu = true },
+                modifier = Modifier.size(36.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = if (isPositionEditMode) Color(0xFFFFD54F)
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Icon(Icons.Default.MoreHoriz, contentDescription = "Diğer İşlemler", modifier = Modifier.size(18.dp))
+            }
+
+            DropdownMenu(
+                expanded = showMoreMenu,
+                onDismissRequest = { showMoreMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("➕ Oyuncu Ekle") },
+                    onClick = {
+                        showMoreMenu = false
+                        onAddPlayerClick()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("👥 Kadro, Roller ve Notlar") },
+                    onClick = {
+                        showMoreMenu = false
+                        onRosterEditClick()
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (isPositionEditMode) "✅ Saha İçi Yer Değiştirmeyi Kapat"
+                            else "⇄ Saha İçi Yer Değiştir"
+                        )
+                    },
+                    onClick = {
+                        showMoreMenu = false
+                        onTogglePositionEditClick()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("📋 Aksiyon Listesi (Rally Log)") },
+                    onClick = {
+                        showMoreMenu = false
+                        onRallyLogClick()
+                    }
+                )
+            }
         }
     }
 }
@@ -1070,49 +1565,79 @@ internal fun ActionResultDialog(
     onDismiss: () -> Unit
 ) {
     val results = actionType.getAvailableResults()
-    // 6 sonuçlu aksiyonlar için 3 sütun, diğerleri için 2 sütun
-    val columns = if (results.size >= 6) 3 else 2
+    // Yatay ekranda hepsi kaydırmadan görünsün: her zaman 3 sütun (≤6 sonuç = en fazla 2 satır)
+    val columns = 3
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("${actionType.emoji} ${actionType.displayName}")
-                Text(
-                    text = playerName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.heightIn(max = 280.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.7f)
+                .widthIn(max = 640.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(results) { result ->
-                    DataVolleyResultChip(
-                        result = result,
-                        onClick = { onResultSelected(result) }
+                // Başlık + İptal tek satırda (dikey alan kazanmak için)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${actionType.emoji} ${actionType.displayName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
+                    if (playerName.isNotBlank()) {
+                        Text(
+                            text = "  •  $playerName",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                }
+
+                results.chunked(columns).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowItems.forEach { result ->
+                            DataVolleyResultChip(
+                                result = result,
+                                onClick = { onResultSelected(result) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                        repeat(columns - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("İptal")
-            }
         }
-    )
+    }
 }
 
 @Composable
 internal fun DataVolleyResultChip(
     result: ActionResult,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     // Renge göre arka plan — DataVolley sembolüne göre
     val (bgColor, textColor) = when (result.dataVolleySymbol) {
@@ -1129,11 +1654,12 @@ internal fun DataVolleyResultChip(
         onClick = onClick,
         color = bgColor,
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             // Sembol — büyük ve belirgin
             Text(
@@ -1168,81 +1694,285 @@ internal fun DataVolleyResultChip(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SubstitutionDialog(
-    courtPlayers: List<Player>,
+    courtPositions: Map<CourtPosition, Player>,
     benchPlayers: List<Player>,
-    onSubstitute: (Player, Player) -> Unit,
-    onDismiss: () -> Unit
+    onSubstitute: (Player, Player, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onAddPlayerClick: (() -> Unit)? = null
 ) {
     var selectedOut by remember { mutableStateOf<Player?>(null) }
     var selectedIn by remember { mutableStateOf<Player?>(null) }
+    var showPositionChangeConfirm by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Oyuncu Değişikliği") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState())
+    val frontRowOrder = listOf(CourtPosition.POSITION_4, CourtPosition.POSITION_3, CourtPosition.POSITION_2)
+    val backRowOrder = listOf(CourtPosition.POSITION_5, CourtPosition.POSITION_6, CourtPosition.POSITION_1)
+
+    if (showPositionChangeConfirm && selectedOut != null && selectedIn != null) {
+        val outP = selectedOut!!
+        val inP = selectedIn!!
+        val outRole = outP.position?.displayName ?: "Belirtilmemiş"
+        val inRole = inP.position?.displayName ?: "Belirtilmemiş"
+        Dialog(
+            onDismissRequest = { showPositionChangeConfirm = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.74f)
+                    .widthIn(max = 580.dp)
             ) {
-                Text("Çıkacak oyuncu:", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    courtPlayers.forEach { player ->
-                        FilterChip(
-                            selected = selectedOut == player,
-                            onClick = { selectedOut = player },
-                            label = { Text("#${player.number} ${player.name}", fontSize = 12.sp) }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text("Girecek oyuncu:", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
-                if (benchPlayers.isEmpty()) {
                     Text(
-                        "Yedek oyuncu yok",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Pozisyon Değişikliği",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                } else {
-                    FlowRow(
+                    Text(
+                        text = "#${inP.number} ($inRole), #${outP.number} ($outRole) yerine oyuna girecek.\n\n" +
+                            "Giren oyuncunun pozisyonunu '$outRole' olarak güncellemek mi istersiniz, yoksa mevcut pozisyonunu ($inRole) koruyarak mı devam edelim?",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        benchPlayers.forEach { player ->
-                            FilterChip(
-                                selected = selectedIn == player,
-                                onClick = { selectedIn = player },
-                                label = { Text("#${player.number} ${player.name}", fontSize = 12.sp) }
-                            )
+                        TextButton(onClick = { showPositionChangeConfirm = false }) {
+                            Text("İptal")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        FilledTonalButton(
+                            onClick = {
+                                showPositionChangeConfirm = false
+                                onSubstitute(outP, inP, false)
+                            }
+                        ) {
+                            Text("Pozisyonu Koru", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                showPositionChangeConfirm = false
+                                onSubstitute(outP, inP, true)
+                            }
+                        ) {
+                            Text("Pozisyonu Değiştir", maxLines = 1)
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (selectedOut != null && selectedIn != null) {
-                        onSubstitute(selectedOut!!, selectedIn!!)
-                    }
-                },
-                enabled = selectedOut != null && selectedIn != null
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.80f)
+                .widthIn(max = 640.dp)
+                .fillMaxHeight(0.86f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Değiştir")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("İptal")
+                // Üst Başlık + Butonlar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Oyuncu Değişikliği",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onAddPlayerClick != null) {
+                        FilledTonalButton(
+                            onClick = onAddPlayerClick,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Yeni Oyuncu", fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Button(
+                        onClick = {
+                            val outP = selectedOut
+                            val inP = selectedIn
+                            if (outP != null && inP != null) {
+                                if (outP.position != null && inP.position != outP.position) {
+                                    showPositionChangeConfirm = true
+                                } else {
+                                    onSubstitute(outP, inP, false)
+                                }
+                            }
+                        },
+                        enabled = selectedOut != null && selectedIn != null
+                    ) {
+                        Text("Değiştir")
+                    }
+                }
+
+                HorizontalDivider()
+
+                // İki sütunlu yatay düzen: Sol = Çıkacak (Sahadaki), Sağ = Girecek (Yedek)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Çıkacak oyuncu (Sahadaki • Üst: 4-3-2 | Alt: 5-6-1):",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        // File çizgisi
+                        HorizontalDivider(
+                            thickness = 2.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        )
+                        // Üst Sıra (Ön: 4 - 3 - 2) ve Alt Sıra (Arka: 5 - 6 - 1)
+                        listOf(frontRowOrder, backRowOrder).forEach { rowPositions ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowPositions.forEach { pos ->
+                                    val player = courtPositions[pos]
+                                    val isLibero = player?.position == PlayerPosition.LIBERO
+                                    val isSelected = player != null && selectedOut?.id == player.id
+                                    val enabled = player != null && !isLibero
+                                    val posShort = player?.position?.shortName?.let { " ($it)" } ?: ""
+                                    val posAccent = player?.position.courtTileAccent(MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val bgColor = when {
+                                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                        player == null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        else -> player.position.courtTileBackground(MaterialTheme.colorScheme.surfaceVariant)
+                                    }
+                                    Surface(
+                                        onClick = { if (enabled) selectedOut = player },
+                                        enabled = enabled,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = bgColor,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .then(
+                                                if (isSelected) Modifier.border(
+                                                    2.dp,
+                                                    MaterialTheme.colorScheme.primary,
+                                                    RoundedCornerShape(10.dp)
+                                                ) else Modifier
+                                            )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = if (player != null) "#${player.number}$posShort" else "Boş",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                color = when {
+                                                    player == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    !isSelected && player.position != null -> Color(0xFF1F1F1F)
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                            if (!player?.name.isNullOrBlank()) {
+                                                Text(
+                                                    text = player!!.name,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = if (!isSelected && player.position != null) Color(0xFF1F1F1F) else LocalContentColor.current
+                                                )
+                                            }
+                                            Text(
+                                                text = "Poz ${pos.number}",
+                                                fontSize = 9.sp,
+                                                color = if (!isSelected && player?.position != null) posAccent
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalDivider()
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Girecek oyuncu (Yedek):", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        if (benchPlayers.isEmpty()) {
+                            Text(
+                                "Yedek oyuncu yok. Üstten '+ Yeni Oyuncu' ekleyebilirsiniz.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                benchPlayers.forEach { player ->
+                                    val isLibero = player.position == PlayerPosition.LIBERO
+                                    val labelText = buildString {
+                                        append("#${player.number}")
+                                        if (player.name.isNotBlank()) append(" ${player.name}")
+                                        if (player.position != null) append(" (${player.position.shortName})")
+                                    }
+                                    FilterChip(
+                                        selected = selectedIn == player,
+                                        enabled = !isLibero,
+                                        onClick = { if (!isLibero) selectedIn = player },
+                                        colors = if (isLibero) FilterChipDefaults.filterChipColors(
+                                            disabledContainerColor = Color(0xFFFFD700).copy(alpha = 0.85f),
+                                            disabledLabelColor = Color(0xFF1F1F1F)
+                                        ) else FilterChipDefaults.filterChipColors(),
+                                        label = { Text(labelText, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -1256,45 +1986,76 @@ internal fun RallyLogDialog(
     players: Map<String, Player>,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Set $currentSet Aksiyonları")
-                Text(
-                    text = "$homeName $homeScore - $awayScore $awayName",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        },
-        text = {
-            if (rallies.isEmpty()) {
-                Text(
-                    text = "Henüz aksiyon yok",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.heightIn(max = 400.dp),
-                    reverseLayout = true
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .widthIn(max = 600.dp)
+                .fillMaxHeight(0.88f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    items(rallies) { rally ->
-                        RallyCard(
-                            rally = rally,
-                            players = players
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Set $currentSet Aksiyonları",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = "$homeName $homeScore - $awayScore $awayName",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Kapat")
+                    }
+                }
+
+                HorizontalDivider()
+
+                if (rallies.isEmpty()) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Henüz aksiyon yok",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        reverseLayout = true
+                    ) {
+                        items(rallies) { rally ->
+                            RallyCard(
+                                rally = rally,
+                                players = players
+                            )
+                        }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Kapat")
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -1434,7 +2195,9 @@ internal fun StartingLineupDialog(
     players: List<Player>,
     homeServing: Boolean,
     onConfirm: (Map<CourtPosition, Player>, Player?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    teamName: String = "Takım",
+    onBulkAddNumbers: ((String) -> Unit)? = null
 ) {
     val setters = players.filter { it.position == PlayerPosition.SETTER }
     val opposites = players.filter { it.position == PlayerPosition.OPPOSITE }
@@ -1445,6 +2208,7 @@ internal fun StartingLineupDialog(
 
     var selectedPositions by remember { mutableStateOf<Map<CourtPosition, Player>>(emptyMap()) }
     var selectedLibero by remember { mutableStateOf<Player?>(null) }
+    var quickNumbersText by remember { mutableStateOf("") }
 
     val suggestedLineup = remember(players, homeServing) {
         buildSuggestedLineup(setters, opposites, outsideHitters, middleBlockers, unassigned, homeServing)
@@ -1464,158 +2228,222 @@ internal fun StartingLineupDialog(
         }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Başlangıç Dizilişi") },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .fillMaxHeight(0.90f)
+        ) {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState())
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
             ) {
-                Text(
-                    text = if (homeServing) "5-1 Sistemi • Servis Bizde (P→1)"
-                    else "5-1 Sistemi • Servis Rakipte (P→2)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = "Çaprazlar: P↔PÇ • KS↔KS • OO↔OO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                MiniCourtPreview(selectedPositions)
-
-                Spacer(Modifier.height(12.dp))
-
-                // Çapraz değiştirme butonları
-                Text("Çaprazları Değiştir:", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
+                // Üst Başlık + Başla / İptal butonları (her zaman sabit ve görünür)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // KS çaprazları (1-4 veya servis durumuna göre)
-                    OutlinedButton(
-                        onClick = {
-                            if (homeServing) {
-                                swapDiagonals(CourtPosition.POSITION_2, CourtPosition.POSITION_5)
-                            } else {
-                                swapDiagonals(CourtPosition.POSITION_3, CourtPosition.POSITION_6)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("KS ↔ KS", fontSize = 12.sp)
-                    }
-
-                    // OO çaprazları (2-5 veya 3-6)
-                    OutlinedButton(
-                        onClick = {
-                            if (homeServing) {
-                                swapDiagonals(CourtPosition.POSITION_3, CourtPosition.POSITION_6)
-                            } else {
-                                swapDiagonals(CourtPosition.POSITION_4, CourtPosition.POSITION_1)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("OO ↔ OO", fontSize = 12.sp)
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text("Pozisyonlar:", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
-                val positionLabels = mapOf(
-                    CourtPosition.POSITION_4 to "4 (Ön Sol)",
-                    CourtPosition.POSITION_3 to "3 (Ön Orta)",
-                    CourtPosition.POSITION_2 to "2 (Ön Sağ)",
-                    CourtPosition.POSITION_5 to "5 (Arka Sol)",
-                    CourtPosition.POSITION_6 to "6 (Arka Orta)",
-                    CourtPosition.POSITION_1 to "1 (Arka Sağ)"
-                )
-
-                val positionOrder = listOf(
-                    CourtPosition.POSITION_4,
-                    CourtPosition.POSITION_3,
-                    CourtPosition.POSITION_2,
-                    CourtPosition.POSITION_5,
-                    CourtPosition.POSITION_6,
-                    CourtPosition.POSITION_1
-                )
-
-                positionOrder.forEach { position ->
-                    PositionSelector(
-                        label = positionLabels[position] ?: "",
-                        selectedPlayer = selectedPositions[position],
-                        availablePlayers = players.filter { player ->
-                            player !in selectedPositions.values &&
-                                    player != selectedLibero &&
-                                    player.position != PlayerPosition.LIBERO
-                        },
-                        onPlayerSelected = { player ->
-                            selectedPositions = if (player != null) {
-                                selectedPositions + (position to player)
-                            } else {
-                                selectedPositions - position
-                            }
-                        }
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                Text("Libero:", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedLibero == null,
-                        onClick = { selectedLibero = null },
-                        label = { Text("Yok") }
-                    )
-
-                    liberos.forEach { player ->
-                        FilterChip(
-                            selected = selectedLibero == player,
-                            onClick = { selectedLibero = player },
-                            label = { Text("#${player.number} ${player.name}") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFFFD700)
-                            )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$teamName • Başlangıç Dizilişi",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (homeServing) "5-1 Sistemi • Servis Bizde (P→1)"
+                            else "5-1 Sistemi • Servis Rakipte (P→2)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    FilledTonalButton(
+                        onClick = { onConfirm(emptyMap(), selectedLibero) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("⚡ Boş Başla (Sahada Diz)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { onConfirm(selectedPositions, selectedLibero) }
+                    ) {
+                        Text("Başla (${selectedPositions.size}/6)")
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+
+                // İki sütunlu yatay içerik (Sol: Saha Önizleme + Hızlı Numara + Libero | Sağ: 6 Pozisyon Seçici)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Sol Sütun
+                    Column(
+                        modifier = Modifier
+                            .weight(0.45f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MiniCourtPreview(selectedPositions)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (homeServing) {
+                                        swapDiagonals(CourtPosition.POSITION_2, CourtPosition.POSITION_5)
+                                    } else {
+                                        swapDiagonals(CourtPosition.POSITION_3, CourtPosition.POSITION_6)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("KS ↔ KS", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (homeServing) {
+                                        swapDiagonals(CourtPosition.POSITION_3, CourtPosition.POSITION_6)
+                                    } else {
+                                        swapDiagonals(CourtPosition.POSITION_4, CourtPosition.POSITION_1)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("OO ↔ OO", fontSize = 11.sp)
+                            }
+                        }
+
+                        if (onBulkAddNumbers != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = quickNumbersText,
+                                    onValueChange = { quickNumbersText = it },
+                                    label = { Text("⚡ Eksik No Ekle", fontSize = 11.sp) },
+                                    placeholder = { Text("4 7 10...") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        onBulkAddNumbers(quickNumbersText)
+                                        quickNumbersText = ""
+                                    },
+                                    enabled = quickNumbersText.isNotBlank()
+                                ) {
+                                    Text("Ekle", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        Text("Libero:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedLibero == null,
+                                onClick = { selectedLibero = null },
+                                label = { Text("Yok", fontSize = 11.sp) }
+                            )
+                            liberos.forEach { player ->
+                                FilterChip(
+                                    selected = selectedLibero == player,
+                                    onClick = { selectedLibero = player },
+                                    label = { Text("#${player.number} ${player.name}", fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFFFFD700)
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // Sağ Sütun: 6 Pozisyon Seçici
+                    Column(
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val positionLabels = mapOf(
+                            CourtPosition.POSITION_4 to "4 (Ön Sol)",
+                            CourtPosition.POSITION_3 to "3 (Ön Orta)",
+                            CourtPosition.POSITION_2 to "2 (Ön Sağ)",
+                            CourtPosition.POSITION_5 to "5 (Arka Sol)",
+                            CourtPosition.POSITION_6 to "6 (Arka Orta)",
+                            CourtPosition.POSITION_1 to "1 (Arka Sağ)"
+                        )
+                        val positionOrder = listOf(
+                            CourtPosition.POSITION_4,
+                            CourtPosition.POSITION_3,
+                            CourtPosition.POSITION_2,
+                            CourtPosition.POSITION_5,
+                            CourtPosition.POSITION_6,
+                            CourtPosition.POSITION_1
+                        )
+                        val nonLiberoPlayers = players.filter {
+                            it != selectedLibero && it.position != PlayerPosition.LIBERO
+                        }
+                        positionOrder.forEach { position ->
+                            val currentAtPos = selectedPositions[position]
+                            val otherAssignments = selectedPositions
+                                .filter { (pos, _) -> pos != position }
+                                .entries
+                                .associate { (pos, pl) -> pl.id to pos }
+                            PositionSelector(
+                                label = positionLabels[position] ?: "",
+                                selectedPlayer = currentAtPos,
+                                availablePlayers = nonLiberoPlayers.filter { it.id != currentAtPos?.id },
+                                assignedPositions = otherAssignments,
+                                onPlayerSelected = { player ->
+                                    selectedPositions = if (player != null) {
+                                        val previousPosOfPicked = otherAssignments[player.id]
+                                        val mutable = selectedPositions.toMutableMap()
+                                        if (previousPosOfPicked != null) {
+                                            if (currentAtPos != null) {
+                                                mutable[previousPosOfPicked] = currentAtPos
+                                            } else {
+                                                mutable.remove(previousPosOfPicked)
+                                            }
+                                        }
+                                        mutable[position] = player
+                                        mutable
+                                    } else {
+                                        selectedPositions - position
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(selectedPositions, selectedLibero) },
-                enabled = selectedPositions.size == 6
-            ) {
-                Text("Başla")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("İptal")
-            }
         }
-    )
+    }
 }
 
 private fun buildSuggestedLineup(
@@ -1742,11 +2570,134 @@ private fun MiniPlayerSlot(player: Player?) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AssignEmptySlotDialog(
+    position: CourtPosition,
+    teamName: String,
+    availablePlayers: List<Player>,
+    onPlayerSelected: (Player) -> Unit,
+    onQuickAddNumber: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var quickNumberInput by remember { mutableStateOf("") }
+    val parsedNumber = remember(quickNumberInput) {
+        quickNumberInput.trim().toIntOrNull()?.takeIf { it in 1..99 }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .widthIn(max = 580.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pozisyon ${position.number} • Oyuncu Yerleştir",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$teamName • Dokunduğunuz oyuncu bu pozisyona yerleşir ve seçilir",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                }
+
+                HorizontalDivider()
+
+                if (availablePlayers.isEmpty()) {
+                    Text(
+                        text = "Yedekte bekleyen oyuncu yok. Aşağıdan yeni forma numarası yazıp doğrudan bu pozisyona yerleştirebilirsiniz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "Kadrodaki Boşta Oyuncular:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        availablePlayers.forEach { player ->
+                            val nm = player.name.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                            val role = player.position?.shortName?.let { " [$it]" } ?: ""
+                            FilledTonalButton(
+                                onClick = { onPlayerSelected(player) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = "#${player.number}$nm$role",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = quickNumberInput,
+                        onValueChange = { quickNumberInput = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text("⚡ Yeni Forma No Yaz (1-99)") },
+                        placeholder = { Text("Örn: 14") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (parsedNumber != null) {
+                                onQuickAddNumber(parsedNumber)
+                            }
+                        },
+                        enabled = parsedNumber != null
+                    ) {
+                        Text("Ekle & Koy")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PositionSelector(
     label: String,
     selectedPlayer: Player?,
     availablePlayers: List<Player>,
+    assignedPositions: Map<String, CourtPosition> = emptyMap(),
     onPlayerSelected: (Player?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1768,7 +2719,10 @@ private fun PositionSelector(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = selectedPlayer?.let { "#${it.number} ${it.name}" } ?: "Seç",
+                    text = selectedPlayer?.let {
+                        val nm = it.name.takeIf { n -> n.isNotBlank() }?.let { n -> " $n" } ?: ""
+                        "#${it.number}$nm"
+                    } ?: "Seç",
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1781,7 +2735,7 @@ private fun PositionSelector(
             ) {
                 if (selectedPlayer != null) {
                     DropdownMenuItem(
-                        text = { Text("Kaldır", color = MaterialTheme.colorScheme.error) },
+                        text = { Text("Sahadan Çıkar", color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             onPlayerSelected(null)
                             expanded = false
@@ -1790,12 +2744,22 @@ private fun PositionSelector(
                     HorizontalDivider()
                 }
 
-                availablePlayers.forEach { player ->
+                // Yedekler üstte, sahadaki diğer pozisyondakiler altta (yer değiştirme etiketiyle)
+                val benchCandidates = availablePlayers.filter { it.id !in assignedPositions }
+                val courtCandidates = availablePlayers.filter { it.id in assignedPositions }
+
+                (benchCandidates + courtCandidates).forEach { player ->
+                    val assignedPos = assignedPositions[player.id]
+                    val swapTag = assignedPos?.let { " ↔ Poz ${it.number}" } ?: ""
+                    val namePart = player.name.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+                    val rolePart = player.position?.shortName?.let { " [$it]" } ?: ""
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "#${player.number} ${player.name} ${player.position?.shortName ?: ""}",
-                                fontSize = 13.sp
+                                text = "#${player.number}$namePart$rolePart$swapTag",
+                                fontSize = 13.sp,
+                                color = if (assignedPos != null) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface
                             )
                         },
                         onClick = {
@@ -1810,23 +2774,69 @@ private fun PositionSelector(
 }
 
 @Composable
-private fun GeneralPointDialog(
+internal fun GeneralPointDialog(
     ballState: BallState,
     isReasonEnabled: (GeneralPointReason) -> Boolean,
-    onReasonSelected: (GeneralPointReason) -> Unit,
-    onDismiss: () -> Unit
+    onReasonSelected: (GeneralPointReason, Player?) -> Unit,
+    onDismiss: () -> Unit,
+    courtPositions: Map<CourtPosition, Player> = emptyMap(),
+    allPlayers: List<Player> = emptyList(),
+    teamName: String = "Biz",
+    opponentName: String = "Rakip"
 ) {
     var selectedTab by remember { mutableStateOf(0) }
+    var isOpponentCardTab by remember { mutableStateOf(false) }
+    var selectedFaultPlayer by remember { mutableStateOf<Player?>(null) }
 
-    val opponentErrors = GeneralPointReason.entries.filter { it.forUs }
-    val teamErrors = GeneralPointReason.entries.filter { !it.forUs }
+    val opponentErrors = remember { GeneralPointReason.entries.filter { !it.isCard && it.forUs } }
+    val teamErrors = remember { GeneralPointReason.entries.filter { !it.isCard && !it.forUs } }
+    val orderedPlayers = remember(courtPositions, allPlayers) {
+        val courtOrder = listOf(
+            CourtPosition.POSITION_4,
+            CourtPosition.POSITION_3,
+            CourtPosition.POSITION_2,
+            CourtPosition.POSITION_5,
+            CourtPosition.POSITION_6,
+            CourtPosition.POSITION_1
+        )
+        val onCourt = courtOrder.mapNotNull { courtPositions[it] }
+        val onCourtIds = onCourt.map { it.id }.toSet()
+        val offCourt = allPlayers.filter { it.id !in onCourtIds }.sortedBy { it.number }
+        onCourt + offCourt
+    }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Genel Sayı") },
-        text = {
-            Column {
-                // Tab seçimi
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .fillMaxHeight(0.88f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "± Genel Sayı & Kartlar",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("İptal")
+                    }
+                }
+
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(
                         selected = selectedTab == 0,
@@ -1838,53 +2848,116 @@ private fun GeneralPointDialog(
                         onClick = { selectedTab = 1 },
                         text = { Text("Bizim Hata (-1)", fontSize = 12.sp) }
                     )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("Kartlar 🟨🟥🟩", fontSize = 12.sp) }
+                    )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                if (selectedTab == 2) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isOpponentCardTab,
+                            onClick = { isOpponentCardTab = false },
+                            label = { Text(teamName, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                        FilterChip(
+                            selected = isOpponentCardTab,
+                            onClick = { isOpponentCardTab = true },
+                            label = { Text(opponentName, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
 
-                // Seçenekler
-                val reasons = if (selectedTab == 0) opponentErrors else teamErrors
+                val showPlayerSelector = (selectedTab == 1 || (selectedTab == 2 && !isOpponentCardTab)) && orderedPlayers.isNotEmpty()
+                if (showPlayerSelector) {
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedFaultPlayer == null,
+                                onClick = { selectedFaultPlayer = null },
+                                label = {
+                                    Text(
+                                        text = if (selectedTab == 2) "Takım / Antrenör" else "Takım (Genel)",
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            )
+                        }
+                        items(orderedPlayers, key = { it.id }) { player ->
+                            val posTag = player.position?.shortName?.let { " $it" } ?: ""
+                            FilterChip(
+                                selected = selectedFaultPlayer?.id == player.id,
+                                onClick = { selectedFaultPlayer = player },
+                                label = { Text("#${player.number}$posTag", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                val reasons = when (selectedTab) {
+                    0 -> opponentErrors
+                    1 -> teamErrors
+                    else -> GeneralPointReason.entries.filter { it.isCard && it.forUs == isOpponentCardTab }
+                }
 
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Fixed(3),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.heightIn(max = 300.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
                     items(reasons) { reason ->
                         val enabled = isReasonEnabled(reason)
+                        val playerForReason = if (reason.supportsPlayer && showPlayerSelector) selectedFaultPlayer else null
                         GeneralPointChip(
                             reason = reason,
                             enabled = enabled,
-                            onClick = { if (enabled) onReasonSelected(reason) }
+                            attributedPlayer = playerForReason,
+                            onClick = { if (enabled) onReasonSelected(reason, playerForReason) }
                         )
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("İptal")
-            }
         }
-    )
+    }
 }
 
 @Composable
 private fun GeneralPointChip(
     reason: GeneralPointReason,
-    enabled: Boolean,  // 👈 Yeni parametre
+    enabled: Boolean,
+    attributedPlayer: Player? = null,
     onClick: () -> Unit
 ) {
     val bgColor = when {
         !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        reason == GeneralPointReason.TEAM_YELLOW_CARD || reason == GeneralPointReason.OPPONENT_YELLOW_CARD -> Color(0xFFFFF8E1)
+        reason == GeneralPointReason.TEAM_RED_CARD || reason == GeneralPointReason.OPPONENT_RED_CARD -> Color(0xFFFFEBEE)
+        reason == GeneralPointReason.TEAM_EXPULSION_CARD || reason == GeneralPointReason.OPPONENT_EXPULSION_CARD -> Color(0xFFFBE9E7)
+        reason == GeneralPointReason.TEAM_DISQUALIFICATION_CARD || reason == GeneralPointReason.OPPONENT_DISQUALIFICATION_CARD -> Color(0xFFFCE4EC)
+        reason == GeneralPointReason.TEAM_GREEN_CARD || reason == GeneralPointReason.OPPONENT_GREEN_CARD -> Color(0xFFE8F5E9)
         reason.forUs -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.errorContainer
     }
 
     val textColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        reason.isCard -> Color(0xFF1F1F1F)
         reason.forUs -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onErrorContainer
     }
@@ -1897,7 +2970,7 @@ private fun GeneralPointChip(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -1914,6 +2987,14 @@ private fun GeneralPointChip(
                 maxLines = 2,
                 fontSize = 10.sp
             )
+            if (attributedPlayer != null) {
+                Text(
+                    text = "→ #${attributedPlayer.number}",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor.copy(alpha = 0.8f)
+                )
+            }
         }
     }
 }

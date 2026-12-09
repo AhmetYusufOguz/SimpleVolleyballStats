@@ -140,6 +140,9 @@ class MatchRepositoryImpl(
     }
 
     override suspend fun deleteMatch(id: String) = withContext(Dispatchers.IO) {
+        // İlişkili aksiyonları ve set sonuçlarını da açıkça temizle
+        queries.deleteActionsByMatch(id)
+        queries.deleteSetsByMatch(id)
         queries.deleteMatch(id)
     }
 
@@ -226,6 +229,13 @@ class MatchRepositoryImpl(
             .map { entities -> entities.map { it.toAction() } }
     }
 
+    override suspend fun getActionsByTeam(teamId: String): Flow<List<Action>> {
+        return queries.selectActionsByTeam(teamId)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+            .map { entities -> entities.map { it.toAction() } }
+    }
+
     override suspend fun deleteAction(actionId: String) = withContext(Dispatchers.IO) {
         queries.deleteAction(actionId)
     }
@@ -264,10 +274,18 @@ class MatchRepositoryImpl(
     private fun org.ahmetyusufoguz.simplevolleyballstats.database.Match.toMatch(
         setResults: List<SetResult>
     ): Match {
-        val setScores = if (setResults.isEmpty()) {
-            listOf(SetScore(homeScore.toInt(), awayScore.toInt()))
-        } else {
-            setResults.map { SetScore(it.homeScore, it.awayScore) }
+        val currentIdx = (currentSet.toInt() - 1).coerceAtLeast(0)
+        val bySetNumber = setResults.associateBy { it.setNumber }.toMutableMap()
+        val maxSet = maxOf(currentIdx + 1, bySetNumber.keys.maxOrNull() ?: 1)
+
+        val setScores = (1..maxSet).map { setNum ->
+            if (setNum == currentIdx + 1 && status != MatchStatus.FINISHED.name) {
+                SetScore(homeScore.toInt(), awayScore.toInt())
+            } else {
+                val sr = bySetNumber[setNum]
+                if (sr != null) SetScore(sr.homeScore, sr.awayScore)
+                else SetScore(homeScore.toInt(), awayScore.toInt())
+            }
         }
 
         return Match(
