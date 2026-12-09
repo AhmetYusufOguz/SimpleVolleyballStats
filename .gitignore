@@ -1,0 +1,57 @@
+# ─── IDE & Editör Dosyaları ───
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# ─── Gradle / Kotlin / Android Build Çıktıları ───
+.gradle/
+.kotlin/
+**/build/
+!**/src/**/build/
+.cxx/
+.externalNativeBuild/
+captures/
+
+# ─── Yerel Konfigürasyon & İmzalama Anahtarları ───
+local.properties
+keystore.properties
+*.keystore
+*.jks
+*.p12
+.env
+.env.*
+
+# ─── Derlenmiş Paketler, Veritabanları & Çökme Kayıtları ───
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+*.log
+hs_err_pid*
+replay_pid*
+*.db
+*.db-shm
+*.db-wal
+
+# ─── iOS / Xcode Kullanıcı Verileri ───
+xcuserdata/
+DerivedData/
+*.xcuserstate
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+!*.xcodeproj/project.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+**/xcshareddata/WorkspaceSettings.xcsettings
+Pods/
+
+# ─── İşletim Sistemi & Diğer ───
+.DS_Store
+Thumbs.db
+Desktop.ini
+node_modules/
